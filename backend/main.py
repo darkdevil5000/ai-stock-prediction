@@ -1,0 +1,329 @@
+from datetime import date, datetime, timedelta
+from typing import List
+import asyncio
+import time
+
+import numpy as np
+import pandas as pd
+import yfinance as yf
+from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+
+class PricePoint(BaseModel):
+    date: str
+    close: float
+
+
+class SummaryResponse(BaseModel):
+    ticker: str
+    lastClose: float
+    changePercent: float
+    signal: str
+    priceHistory: List[PricePoint]
+
+
+class PredictionResponse(BaseModel):
+    direction: str
+    confidence: float
+    model: str
+    targetDate: str
+    precision: float
+    recall: float
+    backtestRoi: float
+
+
+class AnalyticsResponse(BaseModel):
+    ticker: str
+    accuracy: float
+    trades: int
+    roi: float
+    signal: str
+
+
+app = FastAPI(title='AI Stock Market Prediction & Trading Insight API')
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        'http://localhost:5173',
+        'http://127.0.0.1:5173',
+        'http://localhost:4173',
+        'http://127.0.0.1:4173',
+        'http://localhost:4174',
+        'http://127.0.0.1:4174',
+        'http://localhost:4175',
+        'http://127.0.0.1:4175',
+        'http://localhost:4176',
+        'http://127.0.0.1:4176',
+        'http://localhost:4177',
+        'http://127.0.0.1:4177',
+        'http://localhost:4178',
+        'http://127.0.0.1:4178',
+        'http://localhost:4179',
+        'http://127.0.0.1:4179',
+        'http://localhost:3000',
+        'http://127.0.0.1:3000',
+    ],
+    allow_credentials=True,
+    allow_methods=['GET', 'OPTIONS'],
+    allow_headers=['*'],
+)
+
+
+# WebSocket Connection Manager
+class ConnectionManager:
+    def __init__(self):
+        self.active_connections: List[WebSocket] = []
+
+    async def connect(self, websocket: WebSocket):
+        await websocket.accept()
+        self.active_connections.append(websocket)
+
+    def disconnect(self, websocket: WebSocket):
+        self.active_connections.remove(websocket)
+
+    async def broadcast(self, message: dict):
+        for connection in self.active_connections:
+            try:
+                await connection.send_json(message)
+            except Exception:
+                pass
+
+
+manager = ConnectionManager()
+
+
+def next_business_date(start: date) -> date:
+    candidate = start + timedelta(days=1)
+    while candidate.weekday() >= 5:
+        candidate += timedelta(days=1)
+    return candidate
+
+
+def load_ticker_data(ticker: str, days: int = 240) -> pd.DataFrame:
+    import warnings
+    import time
+    ticker = ticker.upper().strip()
+    if not ticker:
+        raise HTTPException(status_code=400, detail='Ticker is required.')
+
+    max_retries = 3
+    for attempt in range(max_retries):
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter('ignore')
+                df = yf.download(ticker, period=f'{days}d', interval='1d', progress=False, auto_adjust=True)
+            
+            if df is None or df.empty or (isinstance(df, pd.DataFrame) and len(df) < 10):
+                if attempt < max_retries - 1:
+                    time.sleep(1 + attempt)  # Exponential backoff
+                    continue
+                raise HTTPException(status_code=404, detail=f'No data available for {ticker}.')
+            
+            df.index = pd.to_datetime(df.index)
+            return df
+        except HTTPException:
+            raise
+        except Exception as e:
+            print(f"Attempt {attempt + 1}/{max_retries} - Error loading {ticker}: {e}")
+            if attempt < max_retries - 1:
+                time.sleep(1 + attempt)
+            else:
+                raise HTTPException(status_code=503, detail=f'Failed to fetch data for {ticker}. Please try again later.')
+
+
+def format_price_history(df: pd.DataFrame, limit: int = 45) -> List[PricePoint]:
+    rows = []
+    for idx, row in df.tail(limit).iterrows():
+        rows.append(PricePoint(date=idx.strftime('%Y-%m-%d'), close=float(row['Close'].item() if hasattr(row['Close'], 'item') else row['Close'])))
+    return rows
+
+
+@app.get('/api/summary', response_model=SummaryResponse)
+async def get_summary(ticker: str = Query(..., min_length=1, max_length=10)):
+    df = load_ticker_data(ticker)
+    closes = df['Close'].dropna()
+    if len(closes) < 10:
+        raise HTTPException(status_code=400, detail='Not enough data for summary.')
+
+    last_close = float(closes.iloc[-1].item() if hasattr(closes.iloc[-1], 'item') else closes.iloc[-1])
+    previous_close = float(closes.iloc[-2].item() if hasattr(closes.iloc[-2], 'item') else closes.iloc[-2])
+    change_percent = round((last_close - previous_close) / previous_close * 100, 2)
+    sma10_val = closes.rolling(10).mean().iloc[-1]
+    sma10 = float(sma10_val.item() if hasattr(sma10_val, 'item') else sma10_val)
+    sma50_val = closes.rolling(50).mean().iloc[-1] if len(closes) >= 50 else sma10
+    sma50 = float(sma50_val.item() if hasattr(sma50_val, 'item') else sma50_val)
+
+    if last_close > sma10 and last_close > sma50:
+        signal = 'Strong Buy'
+    elif last_close > sma10:
+        signal = 'Buy'
+    elif last_close < sma10 and last_close < sma50:
+        signal = 'Sell'
+    else:
+        signal = 'Hold'
+
+    return SummaryResponse(
+        ticker=ticker.upper(),
+        lastClose=last_close,
+        changePercent=change_percent,
+        signal=signal,
+        priceHistory=format_price_history(df, limit=45),
+    )
+
+
+@app.get('/api/prediction', response_model=PredictionResponse)
+async def get_prediction(ticker: str = Query(..., min_length=1, max_length=10)):
+    df = load_ticker_data(ticker)
+    closes = df['Close'].dropna()
+    if len(closes) < 20:
+        raise HTTPException(status_code=400, detail='Not enough data for prediction.')
+
+    daily_returns = closes.pct_change().dropna()
+    latest_return_val = daily_returns.iloc[-1]
+    latest_return = float(latest_return_val.item() if hasattr(latest_return_val, 'item') else latest_return_val)
+    direction = 'Up' if latest_return >= 0 else 'Down'
+    
+    # Calculate confidence from multiple factors
+    volatility = float(daily_returns.std())
+    momentum = float(abs(latest_return) / max(volatility, 0.001))  # Avoid division by zero
+    
+    # RSI calculation
+    delta = closes.diff()
+    gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+    loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean()
+    rs = gain / loss.replace(0, 0.001)
+    rsi = 100 - (100 / (1 + rs))
+    
+    # Trend strength: how much price exceeds SMA
+    sma20 = closes.rolling(20).mean()
+    last_close = float(closes.iloc[-1].item() if hasattr(closes.iloc[-1], 'item') else closes.iloc[-1])
+    last_sma20 = float(sma20.iloc[-1].item() if hasattr(sma20.iloc[-1], 'item') else sma20.iloc[-1])
+    trend_strength = abs((last_close - last_sma20) / max(last_sma20, 0.001))
+    
+    # Combine factors for confidence
+    momentum_score = min(momentum * 50, 40)  # 0-40
+    last_rsi = float(rsi.iloc[-1].item() if hasattr(rsi.iloc[-1], 'item') else rsi.iloc[-1])
+    rsi_score = abs(last_rsi - 50) / 5 if not pd.isna(last_rsi) else 5  # 0-10
+    trend_score = min(trend_strength * 100, 20)  # 0-20
+    
+    confidence = float(min(max(momentum_score + rsi_score + trend_score + 30, 40), 95))
+    
+    model_label = 'Trend Heuristic'
+    target_date = next_business_date(datetime.utcnow().date()).isoformat()
+
+    shifted_signals = np.where(daily_returns.shift(1).fillna(0) >= 0, 1, -1)[1:]
+    actuals = np.where(daily_returns[1:] >= 0, 1, -1)
+    if len(actuals) == 0:
+        precision = 50.0
+        recall = 50.0
+    else:
+        hits = int(np.sum(shifted_signals == actuals))
+        precision = round(100.0 * hits / len(actuals), 2)
+        recall = precision
+
+    strategy_returns = np.where(shifted_signals >= 0, daily_returns[1:], -daily_returns[1:])
+    backtest_roi = round(float(np.sum(strategy_returns)) * 100, 2)
+
+    return PredictionResponse(
+        direction=direction,
+        confidence=round(confidence, 1),
+        model=model_label,
+        targetDate=target_date,
+        precision=precision,
+        recall=recall,
+        backtestRoi=backtest_roi,
+    )
+
+
+@app.get('/api/analytics', response_model=AnalyticsResponse)
+async def get_analytics(ticker: str = Query(..., min_length=1, max_length=10)):
+    df = load_ticker_data(ticker, days=520)  # 2 years for better analytics
+    closes = df['Close'].dropna()
+    if len(closes) < 20:
+        raise HTTPException(status_code=400, detail='Not enough data for analytics.')
+
+    # Get signal from summary
+    sma10_val = closes.rolling(10).mean().iloc[-1]
+    sma10 = float(sma10_val.item() if hasattr(sma10_val, 'item') else sma10_val)
+    sma50_val = closes.rolling(50).mean().iloc[-1] if len(closes) >= 50 else sma10
+    sma50 = float(sma50_val.item() if hasattr(sma50_val, 'item') else sma50_val)
+    last_close = float(closes.iloc[-1].item() if hasattr(closes.iloc[-1], 'item') else closes.iloc[-1])
+
+    if last_close > sma10 and last_close > sma50:
+        signal = 'Strong Buy'
+    elif last_close > sma10:
+        signal = 'Buy'
+    elif last_close < sma10 and last_close < sma50:
+        signal = 'Sell'
+    else:
+        signal = 'Hold'
+
+    # Calculate accuracy (precision of predictions)
+    daily_returns = closes.pct_change().dropna()
+    shifted_signals = np.where(daily_returns.shift(1).fillna(0) >= 0, 1, -1)[1:]
+    actuals = np.where(daily_returns[1:] >= 0, 1, -1)
+
+    if len(actuals) > 0:
+        hits = int(np.sum(shifted_signals == actuals))
+        accuracy = round(100.0 * hits / len(actuals), 2)
+    else:
+        accuracy = 50.0
+
+    # Calculate trades (count signal changes)
+    trades = int(np.sum(np.abs(np.diff(shifted_signals))) / 2) + 1 if len(shifted_signals) > 1 else 1
+
+    # Calculate ROI (backtest return)
+    strategy_returns = np.where(shifted_signals >= 0, daily_returns[1:], -daily_returns[1:])
+    roi = round(float(np.sum(strategy_returns)) * 100, 2)
+
+    return AnalyticsResponse(
+        ticker=ticker.upper(),
+        accuracy=accuracy,
+        trades=trades,
+        roi=roi,
+        signal=signal,
+    )
+
+
+@app.get('/api/analytics/all')
+async def get_analytics_all(tickers: str = Query('AAPL,MSFT,GOOGL,AMZN,NVDA,TSLA,META,NFLX,JPM,V,WMT,JNJ,PG,KO,BA,GE')):
+    ticker_list = [t.strip() for t in tickers.split(',')]
+    results = []
+
+    for ticker in ticker_list:
+        try:
+            analytics = await get_analytics(ticker)
+            results.append(analytics)
+        except Exception as e:
+            print(f"Error fetching analytics for {ticker}: {e}")
+            continue
+
+    return results
+
+
+@app.websocket("/ws/prices")
+async def websocket_endpoint(websocket: WebSocket):
+    await manager.connect(websocket)
+    try:
+        tickers = ['AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'TSLA', 'META', 'NFLX', 'JPM', 'V', 'WMT', 'JNJ', 'PG', 'KO', 'BA', 'GE']
+
+        while True:
+            for ticker in tickers:
+                try:
+                    summary = await get_summary(ticker)
+                    await manager.broadcast({
+                        "ticker": ticker,
+                        "price": summary.lastClose,
+                        "changePercent": summary.changePercent,
+                        "signal": summary.signal,
+                        "timestamp": datetime.utcnow().isoformat()
+                    })
+                except Exception as e:
+                    print(f"Error fetching {ticker}: {e}")
+                    continue
+
+            await asyncio.sleep(5)  # Update every 5 seconds
+    except WebSocketDisconnect:
+        manager.disconnect(websocket)
