@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { AnalyticsResponse, NotebookMetricsResponse } from '../api';
 import { DEFAULT_NOTEBOOK_METRICS, MARKET_DATASET } from '../data/marketDataset';
+import { normalizeSignal, signalColor, signalDisplayLabel } from '../utils/signal';
 
 const PieChart = ({
   data,
@@ -196,22 +197,25 @@ const Analytics = () => {
               data={[
                 {
                   label: 'Strong Buy',
-                  value: analyticsData.filter((d) => d.signal === 'Strong Buy').length,
+                  value: analyticsData.filter((d) => normalizeSignal(d.signal) === 'STRONG BUY').length,
                   color: '#10b981',
                 },
                 {
                   label: 'Buy',
-                  value: analyticsData.filter((d) => d.signal === 'Buy').length,
+                  value: analyticsData.filter((d) => normalizeSignal(d.signal) === 'BUY').length,
                   color: '#34d399',
                 },
                 {
                   label: 'Hold',
-                  value: analyticsData.filter((d) => d.signal === 'Hold').length,
+                  value: analyticsData.filter((d) => normalizeSignal(d.signal) === 'HOLD').length,
                   color: '#f59e0b',
                 },
                 {
                   label: 'Sell',
-                  value: analyticsData.filter((d) => d.signal === 'Sell').length,
+                  value: analyticsData.filter((d) => {
+                    const s = normalizeSignal(d.signal);
+                    return s === 'SELL' || s === 'STRONG SELL';
+                  }).length,
                   color: '#ef4444',
                 },
               ]}
@@ -293,14 +297,9 @@ const Analytics = () => {
                     <td>
                       <span
                         className="signal-badge-small"
-                        style={{
-                          backgroundColor:
-                            row.signal === 'Strong Buy' ? '#10b981' :
-                            row.signal === 'Buy' ? '#34d399' :
-                            row.signal === 'Sell' ? '#ef4444' : '#f59e0b'
-                        }}
+                        style={{ backgroundColor: signalColor(row.signal) }}
                       >
-                        {row.signal}
+                        {signalDisplayLabel(row.signal)}
                       </span>
                     </td>
                   </tr>

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { DEFAULT_TICKERS, MARKET_DATASET } from '../data/marketDataset';
+import { isBuyLikeSignal, signalColor, signalDisplayLabel } from '../utils/signal';
 
 interface WatchlistItem {
   ticker: string;
@@ -164,13 +165,9 @@ const Watchlist = () => {
               <div className="item-footer">
                 <span
                   className="signal-badge"
-                  style={{
-                    backgroundColor:
-                      item.signal === 'BUY' ? '#10b981' :
-                      item.signal === 'SELL' ? '#ef4444' : '#f59e0b'
-                  }}
+                  style={{ backgroundColor: signalColor(item.signal) }}
                 >
-                  {item.signal}
+                  {signalDisplayLabel(item.signal)}
                 </span>
                 <button type="button" className="btn-details" onClick={() => handleViewDetails(item)}>
                   View Details →
@@ -192,7 +189,7 @@ const Watchlist = () => {
         <div className="stat-card">
           <div className="stat-label">Buy Signals</div>
           <div className="stat-value">
-            {watchlist.filter(item => item.signal === 'BUY').length}
+            {watchlist.filter((item) => isBuyLikeSignal(item.signal)).length}
           </div>
         </div>
         <div className="stat-card">

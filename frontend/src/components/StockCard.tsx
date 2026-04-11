@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { SummaryResponse, PredictionResponse } from '../api';
 import StockChart from './StockChart';
+import { signalColor, signalDisplayLabel } from '../utils/signal';
 
 interface StockCardProps {
   summary: SummaryResponse;
@@ -31,14 +32,9 @@ const StockCard = ({ summary, prediction, onAIClick, onSelect, isSelected = fals
         <div className="stock-signal">
           <div
             className="signal-badge"
-            style={{
-              backgroundColor:
-                summary.signal === 'Strong Buy' ? '#10b981' :
-                summary.signal === 'Buy' ? '#34d399' :
-                summary.signal === 'Sell' ? '#ef4444' : '#f59e0b'
-            }}
+            style={{ backgroundColor: signalColor(summary.signal) }}
           >
-            {summary.signal}
+            {signalDisplayLabel(summary.signal)}
           </div>
         </div>
       </div>

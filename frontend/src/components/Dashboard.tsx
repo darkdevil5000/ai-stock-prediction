@@ -8,6 +8,7 @@ import PredictionModal from './PredictionModal';
 import Analytics from './Analytics';
 import Watchlist from './Watchlist';
 import { DEFAULT_TICKERS, MARKET_DATASET } from '../data/marketDataset';
+import { signalColor, signalDisplayLabel } from '../utils/signal';
 
 interface StockData {
   ticker: string;
@@ -286,7 +287,9 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
                   <div className="featured-chart-header">
                     <h2>{selectedStock.ticker} Advanced Chart</h2>
                     <div className="featured-chip-row">
-                      <span className="signal-badge">{selectedStock.summary.signal}</span>
+                      <span className="signal-badge" style={{ backgroundColor: signalColor(selectedStock.summary.signal) }}>
+                        {signalDisplayLabel(selectedStock.summary.signal)}
+                      </span>
                       <span className="featured-price">${selectedStock.summary.lastClose.toFixed(2)}</span>
                     </div>
                   </div>
