@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { DEFAULT_TICKERS, MARKET_DATASET } from '../data/marketDataset';
 
 interface WatchlistItem {
   ticker: string;
@@ -11,10 +12,38 @@ interface WatchlistItem {
 
 const Watchlist = () => {
   const [watchlist, setWatchlist] = useState<WatchlistItem[]>([
-    { ticker: 'AAPL', price: 253.5, change: -2.07, target: 265, signal: 'BUY', confidence: 94.2 },
-    { ticker: 'MSFT', price: 432.8, change: 1.45, target: 445, signal: 'BUY', confidence: 91.8 },
-    { ticker: 'GOOGL', price: 178.9, change: 0.32, target: 185, signal: 'HOLD', confidence: 89.5 },
-    { ticker: 'AMZN', price: 189.2, change: 2.15, target: 200, signal: 'BUY', confidence: 92.1 },
+    {
+      ticker: 'AAPL',
+      price: MARKET_DATASET.AAPL.summary.lastClose,
+      change: MARKET_DATASET.AAPL.summary.changePercent,
+      target: MARKET_DATASET.AAPL.watchlistTarget,
+      signal: MARKET_DATASET.AAPL.summary.signal.toUpperCase(),
+      confidence: MARKET_DATASET.AAPL.prediction.confidence,
+    },
+    {
+      ticker: 'MSFT',
+      price: MARKET_DATASET.MSFT.summary.lastClose,
+      change: MARKET_DATASET.MSFT.summary.changePercent,
+      target: MARKET_DATASET.MSFT.watchlistTarget,
+      signal: MARKET_DATASET.MSFT.summary.signal.toUpperCase(),
+      confidence: MARKET_DATASET.MSFT.prediction.confidence,
+    },
+    {
+      ticker: 'GOOGL',
+      price: MARKET_DATASET.GOOGL.summary.lastClose,
+      change: MARKET_DATASET.GOOGL.summary.changePercent,
+      target: MARKET_DATASET.GOOGL.watchlistTarget,
+      signal: MARKET_DATASET.GOOGL.summary.signal.toUpperCase(),
+      confidence: MARKET_DATASET.GOOGL.prediction.confidence,
+    },
+    {
+      ticker: 'AMZN',
+      price: MARKET_DATASET.AMZN.summary.lastClose,
+      change: MARKET_DATASET.AMZN.summary.changePercent,
+      target: MARKET_DATASET.AMZN.watchlistTarget,
+      signal: MARKET_DATASET.AMZN.summary.signal.toUpperCase(),
+      confidence: MARKET_DATASET.AMZN.prediction.confidence,
+    },
   ]);
 
   const [newTicker, setNewTicker] = useState('');
@@ -25,18 +54,39 @@ const Watchlist = () => {
 
   const handleAddToWatchlist = (e: React.FormEvent) => {
     e.preventDefault();
-    if (newTicker.trim()) {
-      // In a real app, you'd fetch actual data
-      setWatchlist([...watchlist, {
-        ticker: newTicker.toUpperCase(),
-        price: Math.random() * 500,
-        change: (Math.random() - 0.5) * 5,
-        target: Math.random() * 500,
-        signal: ['BUY', 'SELL', 'HOLD'][Math.floor(Math.random() * 3)],
-        confidence: 85 + Math.random() * 10,
-      }]);
-      setNewTicker('');
+    const ticker = newTicker.trim().toUpperCase();
+    if (!ticker) return;
+
+    if (!DEFAULT_TICKERS.includes(ticker)) {
+      alert('Ticker not available in the static dataset.');
+      return;
     }
+
+    if (watchlist.some((item) => item.ticker === ticker)) {
+      alert('Ticker already exists in your watchlist.');
+      return;
+    }
+
+    const entry = MARKET_DATASET[ticker];
+    setWatchlist([
+      ...watchlist,
+      {
+        ticker,
+        price: entry.summary.lastClose,
+        change: entry.summary.changePercent,
+        target: entry.watchlistTarget,
+        signal: entry.summary.signal.toUpperCase(),
+        confidence: entry.prediction.confidence,
+      },
+    ]);
+    setNewTicker('');
+  };
+
+  const handleViewDetails = (item: WatchlistItem) => {
+    const targetRoi = (((item.target - item.price) / item.price) * 100).toFixed(2);
+    alert(
+      `${item.ticker} Details\nPrice: $${item.price.toFixed(2)}\nTarget: $${item.target.toFixed(2)}\nSignal: ${item.signal}\nConfidence: ${item.confidence.toFixed(1)}%\nExpected ROI: ${targetRoi}%`
+    );
   };
 
   return (
@@ -81,6 +131,7 @@ const Watchlist = () => {
                 </div>
                 <button
                   className="btn-remove"
+                  type="button"
                   onClick={() => removeFromWatchlist(item.ticker)}
                   title="Remove from watchlist"
                 >
@@ -121,7 +172,9 @@ const Watchlist = () => {
                 >
                   {item.signal}
                 </span>
-                <button className="btn-details">View Details →</button>
+                <button type="button" className="btn-details" onClick={() => handleViewDetails(item)}>
+                  View Details →
+                </button>
               </div>
             </div>
           ))

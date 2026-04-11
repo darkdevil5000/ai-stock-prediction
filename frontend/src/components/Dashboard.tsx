@@ -1,21 +1,16 @@
-import { useState, useEffect } from 'react';
+import { useMemo, useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
-import { fetchPrediction, fetchSummary } from '../api';
-import { useRealtimePrices } from '../hooks/useRealtimePrices';
+import type { PredictionResponse, SummaryResponse } from '../api';
 import StockCard from './StockCard';
 import PredictionModal from './PredictionModal';
 import Analytics from './Analytics';
 import Watchlist from './Watchlist';
-
-const DEFAULT_TICKERS = [
-  'AAPL', 'MSFT', 'GOOGL', 'AMZN', 'NVDA', 'TSLA', 'META', 'NFLX',
-  'JPM', 'V', 'WMT', 'JNJ', 'PG', 'KO', 'BA', 'GE'
-];
+import { DEFAULT_TICKERS, MARKET_DATASET } from '../data/marketDataset';
 
 interface StockData {
   ticker: string;
-  summary: any;
-  prediction: any;
+  summary: SummaryResponse | null;
+  prediction: PredictionResponse | null;
   loading: boolean;
   error?: string;
 }
@@ -29,105 +24,58 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
   const [stocks, setStocks] = useState<StockData[]>([]);
   const [selectedPrediction, setSelectedPrediction] = useState<{
     ticker: string;
-    prediction: any;
+    prediction: PredictionResponse;
   } | null>(null);
   const [isLoadingAll, setIsLoadingAll] = useState(true);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'analytics' | 'watchlist'>('dashboard');
-  const { prices, isConnected } = useRealtimePrices(DEFAULT_TICKERS);
+  const [searchTicker, setSearchTicker] = useState('');
 
   // Load all stocks data on mount
   useEffect(() => {
-    console.log('🚀 Dashboard component mounted, loading stocks...');
     loadAllStocks();
   }, []);
 
-  // Update stock prices from WebSocket
-  useEffect(() => {
-    if (prices.size > 0 && stocks.length > 0) {
-      setStocks((prevStocks) =>
-        prevStocks.map((stock) => {
-          const priceUpdate = prices.get(stock.ticker);
-          if (priceUpdate && stock.summary) {
-            return {
-              ...stock,
-              summary: {
-                ...stock.summary,
-                lastClose: priceUpdate.price,
-                changePercent: priceUpdate.changePercent,
-                signal: priceUpdate.signal,
-              },
-            };
-          }
-          return stock;
-        })
-      );
-    }
-  }, [prices]);
-
   const loadAllStocks = async () => {
     setIsLoadingAll(true);
-    console.log('📊 Dashboard: Starting to load all stocks...');
-
-    const promise = DEFAULT_TICKERS.map((ticker) =>
-      (async () => {
+    const datasetStocks: StockData[] = DEFAULT_TICKERS.map((ticker) => {
+      const entry = MARKET_DATASET[ticker];
+      if (!entry) {
         return {
           ticker,
           summary: null,
           prediction: null,
-          loading: true,
-          error: undefined,
+          loading: false,
+          error: 'Ticker missing in dataset',
         };
-      })()
-    );
+      }
 
-    const initialStocks = await Promise.all(promise);
-    setStocks(initialStocks);
+      return {
+        ticker,
+        summary: entry.summary,
+        prediction: entry.prediction,
+        loading: false,
+      };
+    });
 
-    // Fetch data for each ticker in parallel
-    const fetchPromises = DEFAULT_TICKERS.map((ticker) =>
-      (async () => {
-        try {
-          console.log(`📈 Fetching ${ticker}...`);
-          const [summaryData, predictionData] = await Promise.all([
-            fetchSummary(ticker),
-            fetchPrediction(ticker),
-          ]);
-          console.log(`✅ ${ticker} loaded successfully`);
-
-          return {
-            ticker,
-            summary: summaryData,
-            prediction: predictionData,
-            loading: false,
-            error: undefined,
-          };
-        } catch (err) {
-          const errorMsg = err instanceof Error ? err.message : 'Failed to load data';
-          console.error(`❌ Error loading ${ticker}:`, errorMsg);
-          return {
-            ticker,
-            summary: null,
-            prediction: null,
-            loading: false,
-            error: errorMsg,
-          };
-        }
-      })()
-    );
-
-    try {
-      const loadedStocks = await Promise.all(fetchPromises);
-      setStocks(loadedStocks);
-      const successCount = loadedStocks.filter(s => !s.error).length;
-      console.log(`✨ Dashboard loaded: ${successCount}/${DEFAULT_TICKERS.length} stocks`);
-    } catch (err) {
-      console.error('💥 Fatal error loading all stocks:', err);
-    }
+    setStocks(datasetStocks);
     setIsLoadingAll(false);
   };
 
-  const handleAIClick = (ticker: string, prediction: any) => {
+  const handleAIClick = (ticker: string, prediction: PredictionResponse) => {
     setSelectedPrediction({ ticker, prediction });
+  };
+
+  const visibleStocks = useMemo(() => {
+    if (!searchTicker.trim()) return stocks;
+    const needle = searchTicker.trim().toUpperCase();
+    return stocks.filter((s) => s.ticker.includes(needle));
+  }, [stocks, searchTicker]);
+
+  const handleSearchClick = () => {
+    const found = stocks.find((s) => s.ticker === searchTicker.trim().toUpperCase());
+    if (!found) {
+      alert('Ticker not found in static dataset.');
+    }
   };
 
   return (
@@ -165,11 +113,18 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
         </div>
 
         <div className="header-right">
-          <div className="ws-status" title={isConnected ? 'Live updates enabled' : 'Connecting...'}>
-            <span className={`ws-indicator ${isConnected ? 'connected' : 'disconnected'}`}></span>
-            <span className="ws-text">{isConnected ? 'LIVE' : 'CONNECTING'}</span>
+          <div className="ws-status" title="Loaded from static dataset">
+            <span className="ws-indicator connected"></span>
+            <span className="ws-text">DATASET</span>
           </div>
-          <button className="icon-btn">
+          <input
+            className="watchlist-input"
+            style={{ maxWidth: 140 }}
+            placeholder="Find ticker"
+            value={searchTicker}
+            onChange={(e) => setSearchTicker(e.target.value.toUpperCase())}
+          />
+          <button className="icon-btn" onClick={handleSearchClick} title="Search ticker in dataset">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <circle cx="11" cy="11" r="8" />
               <path d="m21 21-4.35-4.35" />
@@ -209,7 +164,7 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
             </div>
           ) : (
             <div className="stocks-grid">
-              {stocks.map((stock) => (
+              {visibleStocks.map((stock) => (
                 <div key={stock.ticker} className="stock-grid-item">
                   {stock.loading ? (
                     <div className="loading-card">
@@ -224,7 +179,7 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
                     <StockCard
                       summary={stock.summary}
                       prediction={stock.prediction}
-                      onAIClick={() => handleAIClick(stock.ticker, stock.prediction)}
+                      onAIClick={() => handleAIClick(stock.ticker, stock.prediction!)}
                     />
                   ) : null}
                 </div>

@@ -9,6 +9,17 @@ interface PredictionModalProps {
 const PredictionModal = ({ ticker, prediction, onClose }: PredictionModalProps) => {
   const isUp = prediction.direction.toUpperCase() === 'UP';
 
+  const handlePrimaryAction = () => {
+    const storageKey = 'ai_watch_intents';
+    const raw = localStorage.getItem(storageKey);
+    const current: string[] = raw ? JSON.parse(raw) : [];
+    if (!current.includes(ticker)) {
+      localStorage.setItem(storageKey, JSON.stringify([...current, ticker]));
+    }
+    alert(`${ticker} has been saved to your action list.`);
+    onClose();
+  };
+
   return (
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-content" onClick={(e) => e.stopPropagation()}>
@@ -76,7 +87,7 @@ const PredictionModal = ({ ticker, prediction, onClose }: PredictionModalProps) 
 
         <div className="modal-footer">
           <button className="btn-secondary" onClick={onClose}>Close</button>
-          <button className={`btn-primary ${isUp ? 'btn-up' : 'btn-down'}`}>
+          <button className={`btn-primary ${isUp ? 'btn-up' : 'btn-down'}`} onClick={handlePrimaryAction}>
             {isUp ? '📈 Invest' : '📉 Avoid'}
           </button>
         </div>

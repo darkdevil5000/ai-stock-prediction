@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react';
-import { fetchAllAnalytics, fetchNotebookMetrics, AnalyticsResponse, NotebookMetricsResponse } from '../api';
+import { useMemo, useState } from 'react';
+import { AnalyticsResponse, NotebookMetricsResponse } from '../api';
+import { DEFAULT_NOTEBOOK_METRICS, MARKET_DATASET } from '../data/marketDataset';
 
 const PieChart = ({
   data,
@@ -74,33 +75,17 @@ const PieChart = ({
 
 const Analytics = () => {
   const [timePeriod, setTimePeriod] = useState('month');
-  const [analyticsData, setAnalyticsData] = useState<AnalyticsResponse[]>([]);
-  const [notebookMetrics, setNotebookMetrics] = useState<NotebookMetricsResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const notebookMetrics: NotebookMetricsResponse | null = DEFAULT_NOTEBOOK_METRICS;
 
-  useEffect(() => {
-    const loadAnalytics = async () => {
-      try {
-        setLoading(true);
-        const [data, notebook] = await Promise.all([
-          fetchAllAnalytics(),
-          fetchNotebookMetrics(),
-        ]);
-        setAnalyticsData(data);
-        setNotebookMetrics(notebook);
-        setError(null);
-      } catch (err) {
-        const errorMsg = err instanceof Error ? err.message : 'Failed to load analytics';
-        setError(errorMsg);
-        console.error('Analytics error:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    loadAnalytics();
+  const allAnalyticsData = useMemo<AnalyticsResponse[]>(() => {
+    return Object.values(MARKET_DATASET).map((entry) => entry.analytics);
   }, []);
+
+  const analyticsData = useMemo<AnalyticsResponse[]>(() => {
+    if (timePeriod === 'week') return allAnalyticsData.slice(0, 6);
+    if (timePeriod === 'month') return allAnalyticsData.slice(0, 12);
+    return allAnalyticsData;
+  }, [allAnalyticsData, timePeriod]);
 
   // Calculate performance metrics from real data
   const performanceMetrics = analyticsData.length > 0 ? [
@@ -143,20 +128,7 @@ const Analytics = () => {
         </div>
       </div>
 
-      {loading && (
-        <div className="loading-container">
-          <div className="spinner"></div>
-          <p>Loading analytics data...</p>
-        </div>
-      )}
-
-      {error && (
-        <div className="error-card" style={{ margin: '20px' }}>
-          <p>❌ {error}</p>
-        </div>
-      )}
-
-      {!loading && !error && analyticsData.length > 0 && (
+      {analyticsData.length > 0 && (
         <>
           {notebookMetrics && (
             <div className="analytics-table-container" style={{ marginBottom: '20px' }}>

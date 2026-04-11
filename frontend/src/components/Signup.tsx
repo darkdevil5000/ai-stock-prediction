@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { sendOTP, generateOTP } from '../services/emailService';
 
@@ -18,6 +18,7 @@ const Signup = ({ onSwitchToLogin }: SignupProps) => {
   const [error, setError] = useState('');
   const [generatedOTP, setGeneratedOTP] = useState('');
   const [agreed, setAgreed] = useState(false);
+  const otpRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     setFormData(prev => ({
@@ -212,7 +213,9 @@ const Signup = ({ onSwitchToLogin }: SignupProps) => {
                       {[0, 1, 2, 3, 4, 5].map((i) => (
                         <input
                           key={i}
-                          ref={(el) => (window as any)[`otp-input-${i}`] = el}
+                          ref={(el) => {
+                            otpRefs.current[i] = el;
+                          }}
                           type="text"
                           maxLength={1}
                           value={formData.otp[i] || ''}
@@ -224,16 +227,13 @@ const Signup = ({ onSwitchToLogin }: SignupProps) => {
                               ...prev,
                               otp: newOtpStr
                             }));
-                            // Auto-advance to next field
                             if (newOtp[i] && i < 5) {
-                              const nextInput = (window as any)[`otp-input-${i + 1}`];
-                              if (nextInput) nextInput.focus();
+                              otpRefs.current[i + 1]?.focus();
                             }
                           }}
                           onKeyDown={(e) => {
                             if (e.key === 'Backspace' && !formData.otp[i] && i > 0) {
-                              const prevInput = (window as any)[`otp-input-${i - 1}`];
-                              if (prevInput) prevInput.focus();
+                              otpRefs.current[i - 1]?.focus();
                             }
                           }}
                           className="otp-input"
