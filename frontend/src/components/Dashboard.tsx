@@ -35,6 +35,7 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
   const [selectedTicker, setSelectedTicker] = useState(DEFAULT_TICKERS[0]);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
+  const [isLiveUpdating, setIsLiveUpdating] = useState(false);
 
   // Load all stocks data on mount
   useEffect(() => {
@@ -129,6 +130,60 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
     return stocks.find((s) => s.summary && s.prediction) ?? null;
   }, [visibleStocks, selectedTicker, stocks]);
 
+  const liveTickers = useMemo(
+    () => stocks.filter((s) => s.summary && !s.error).map((s) => s.ticker),
+    [stocks],
+  );
+
+  useEffect(() => {
+    if (activeTab !== 'dashboard' || liveTickers.length === 0) {
+      setIsLiveUpdating(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLiveUpdating(true);
+
+    const refreshLive = async () => {
+      const entries = await Promise.allSettled(
+        liveTickers.map(async (ticker) => ({ ticker, summary: await fetchSummary(ticker) })),
+      );
+
+      if (cancelled) return;
+
+      const nextSummaries = new Map<string, SummaryResponse>();
+      entries.forEach((entry) => {
+        if (entry.status === 'fulfilled') {
+          nextSummaries.set(entry.value.ticker, entry.value.summary);
+        }
+      });
+
+      if (nextSummaries.size === 0) return;
+
+      setStocks((prev) => prev.map((stock) => {
+        const updated = nextSummaries.get(stock.ticker);
+        if (!updated) return stock;
+        return {
+          ...stock,
+          summary: updated,
+          error: undefined,
+        };
+      }));
+    };
+
+    const intervalId = window.setInterval(() => {
+      void refreshLive();
+    }, 8000);
+
+    void refreshLive();
+
+    return () => {
+      cancelled = true;
+      setIsLiveUpdating(false);
+      window.clearInterval(intervalId);
+    };
+  }, [activeTab, liveTickers.join('|')]);
+
   return (
     <div className="dashboard-wrapper">
       {/* Header */}
@@ -164,9 +219,9 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
         </div>
 
         <div className="header-right">
-          <div className="ws-status" title="Static + searchable market feed">
-            <span className="ws-indicator connected"></span>
-            <span className="ws-text">HYBRID</span>
+          <div className="ws-status" title={isLiveUpdating ? 'Realtime updates active' : 'Live updates paused'}>
+            <span className={`ws-indicator ${isLiveUpdating ? 'connected' : ''}`}></span>
+            <span className="ws-text">{isLiveUpdating ? 'LIVE' : 'HYBRID'}</span>
           </div>
           <input
             className="watchlist-input"

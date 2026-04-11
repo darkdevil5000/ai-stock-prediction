@@ -57,12 +57,30 @@ export interface AIAnalysisResponse {
   keySignals: string[];
 }
 
+const PROD_BACKEND_URL = 'https://backend-seven-umber-77.vercel.app';
+
+const resolveBackendUrl = () => {
+  const envUrl = (import.meta.env.VITE_BACKEND_URL || '').trim();
+
+  if (typeof window === 'undefined') {
+    return envUrl || PROD_BACKEND_URL;
+  }
+
+  const host = window.location.hostname;
+  const isLocalHost = host === 'localhost' || host === '127.0.0.1';
+
+  if (!isLocalHost) {
+    if (!envUrl || envUrl.includes('localhost') || envUrl.includes('127.0.0.1')) {
+      return PROD_BACKEND_URL;
+    }
+    return envUrl;
+  }
+
+  return envUrl || 'http://localhost:8001';
+};
+
 // Backend API base URL
-const BACKEND_URL =
-  import.meta.env.VITE_BACKEND_URL ||
-  ((typeof window !== 'undefined' && window.location.hostname.includes('vercel.app'))
-    ? 'https://backend-seven-umber-77.vercel.app'
-    : 'http://localhost:8001');
+const BACKEND_URL = resolveBackendUrl();
 
 const buildUrl = (path: string, params: Record<string, string>) => {
   const url = new URL(path, BACKEND_URL);

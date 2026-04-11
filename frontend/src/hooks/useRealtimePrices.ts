@@ -12,9 +12,25 @@ export const useRealtimePrices = (tickers: string[]) => {
   const [prices, setPrices] = useState<Map<string, PriceUpdate>>(new Map());
   const [isConnected, setIsConnected] = useState(false);
 
+  const resolveBackendUrl = () => {
+    const envUrl = (import.meta.env.VITE_BACKEND_URL || '').trim();
+    const prodUrl = 'https://backend-seven-umber-77.vercel.app';
+    const host = window.location.hostname;
+    const isLocalHost = host === 'localhost' || host === '127.0.0.1';
+
+    if (!isLocalHost) {
+      if (!envUrl || envUrl.includes('localhost') || envUrl.includes('127.0.0.1')) {
+        return prodUrl;
+      }
+      return envUrl;
+    }
+
+    return envUrl || 'http://localhost:8001';
+  };
+
   useEffect(() => {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const backendUrl = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8001';
+    const backendUrl = resolveBackendUrl();
     const wsUrl = `${protocol}//${backendUrl.replace('http://', '').replace('https://', '')}/ws/prices`;
 
     console.log(`Connecting to WebSocket: ${wsUrl}`);
