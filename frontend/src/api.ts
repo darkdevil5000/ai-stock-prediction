@@ -43,7 +43,11 @@ export interface NotebookMetricsResponse {
 }
 
 // Backend API base URL
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8001';
+const BACKEND_URL =
+  import.meta.env.VITE_BACKEND_URL ||
+  ((typeof window !== 'undefined' && window.location.hostname.includes('vercel.app'))
+    ? 'https://backend-seven-umber-77.vercel.app'
+    : 'http://localhost:8001');
 
 const buildUrl = (path: string, params: Record<string, string>) => {
   const url = new URL(path, BACKEND_URL);
