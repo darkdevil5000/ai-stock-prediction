@@ -31,6 +31,20 @@ const timeframeToCount = (tf: Timeframe): number => {
   return Number.MAX_SAFE_INTEGER;
 };
 
+type TvTimeframe = '1D' | '5D' | '1M' | '3M' | '6M' | 'YTD' | '1Y' | '5Y' | 'ALL';
+
+const tvTimeframeToCount = (tf: TvTimeframe): number => {
+  if (tf === '1D') return 2;
+  if (tf === '5D') return 5;
+  if (tf === '1M') return 22;
+  if (tf === '3M') return 66;
+  if (tf === '6M') return 132;
+  if (tf === 'YTD') return 180;
+  if (tf === '1Y') return 252;
+  if (tf === '5Y') return 252 * 5;
+  return Number.MAX_SAFE_INTEGER;
+};
+
 const buildCandles = (points: PricePoint[]): Candle[] => {
   if (points.length === 0) return [];
   return points.map((p, i) => {
@@ -59,7 +73,9 @@ const movingAverage = (candles: Candle[], window: number): number[] => {
 
 const StockChart = ({ data, ticker = 'TICKER', variant = 'mini' }: StockChartProps) => {
   const [timeframe, setTimeframe] = useState<Timeframe>('1M');
+  const [tvTimeframe, setTvTimeframe] = useState<TvTimeframe>('1M');
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [chartType, setChartType] = useState<'Candles' | 'Line'>('Candles');
 
   const candles = useMemo(() => buildCandles(data), [data]);
 
@@ -71,6 +87,15 @@ const StockChart = ({ data, ticker = 'TICKER', variant = 'mini' }: StockChartPro
 
   const ma9 = useMemo(() => movingAverage(visible, 9), [visible]);
   const ma21 = useMemo(() => movingAverage(visible, 21), [visible]);
+
+  const tvVisible = useMemo(() => {
+    const count = tvTimeframeToCount(tvTimeframe);
+    if (count >= candles.length) return candles;
+    return candles.slice(-count);
+  }, [candles, tvTimeframe]);
+
+  const tvMa9 = useMemo(() => movingAverage(tvVisible, 9), [tvVisible]);
+  const tvMa21 = useMemo(() => movingAverage(tvVisible, 21), [tvVisible]);
 
   const { minPrice, maxPrice, maxVolume } = useMemo(() => {
     if (visible.length === 0) return { minPrice: 0, maxPrice: 1, maxVolume: 1 };
@@ -85,7 +110,7 @@ const StockChart = ({ data, ticker = 'TICKER', variant = 'mini' }: StockChartPro
     };
   }, [visible]);
 
-  if (visible.length === 0) {
+  if (visible.length === 0 || tvVisible.length === 0) {
     return <p className="chart-empty">No history data available.</p>;
   }
 
@@ -95,6 +120,9 @@ const StockChart = ({ data, ticker = 'TICKER', variant = 'mini' }: StockChartPro
 
   const candleStep = (CHART_WIDTH - PADDING_X * 2) / Math.max(visible.length, 1);
   const candleWidth = Math.max(4, candleStep * 0.62);
+
+  const tvStep = (CHART_WIDTH - PADDING_X * 2) / Math.max(tvVisible.length, 1);
+  const tvCandleWidth = Math.max(3, tvStep * 0.58);
 
   const yFromPrice = (price: number) => {
     const ratio = (price - minPrice) / Math.max(maxPrice - minPrice, 1e-6);
@@ -114,7 +142,190 @@ const StockChart = ({ data, ticker = 'TICKER', variant = 'mini' }: StockChartPro
     .map((val, idx) => `${idx === 0 ? 'M' : 'L'} ${PADDING_X + idx * candleStep + candleStep / 2} ${yFromPrice(val)}`)
     .join(' ');
 
+  const tvMinPrice = Math.min(...tvVisible.map((c) => c.low));
+  const tvMaxPrice = Math.max(...tvVisible.map((c) => c.high));
+  const tvPad = (tvMaxPrice - tvMinPrice) * 0.08;
+  const tvFloor = tvMinPrice - tvPad;
+  const tvCeil = tvMaxPrice + tvPad;
+  const tvMaxVolume = Math.max(...tvVisible.map((c) => c.volume), 1);
+
+  const tvYFromPrice = (price: number) => {
+    const ratio = (price - tvFloor) / Math.max(tvCeil - tvFloor, 1e-6);
+    return PADDING_TOP + (1 - ratio) * priceRegionHeight;
+  };
+
+  const tvYFromVolume = (volume: number) => {
+    const ratio = volume / tvMaxVolume;
+    return PADDING_TOP + priceRegionHeight + (1 - ratio) * volumeRegionHeight;
+  };
+
+  const tvMa9Path = tvMa9
+    .map((val, idx) => `${idx === 0 ? 'M' : 'L'} ${PADDING_X + idx * tvStep + tvStep / 2} ${tvYFromPrice(val)}`)
+    .join(' ');
+
+  const tvMa21Path = tvMa21
+    .map((val, idx) => `${idx === 0 ? 'M' : 'L'} ${PADDING_X + idx * tvStep + tvStep / 2} ${tvYFromPrice(val)}`)
+    .join(' ');
+
+  const closeLinePath = tvVisible
+    .map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${PADDING_X + idx * tvStep + tvStep / 2} ${tvYFromPrice(c.close)}`)
+    .join(' ');
+
   const isMini = variant === 'mini';
+
+  const activeCandle = hoveredIndex !== null ? tvVisible[hoveredIndex] : tvVisible[tvVisible.length - 1];
+  const firstTv = tvVisible[0].close;
+  const lastTv = tvVisible[tvVisible.length - 1].close;
+  const netChange = lastTv - firstTv;
+  const netPct = (netChange / Math.max(firstTv, 1e-6)) * 100;
+
+  if (!isMini) {
+    return (
+      <div className="tv-like-wrap">
+        <div className="tv-like-topbar">
+          <div className="tv-like-symbol">{ticker} • 1D • NSE</div>
+          <div className="tv-like-stats">
+            O {activeCandle.open.toFixed(2)} H {activeCandle.high.toFixed(2)} L {activeCandle.low.toFixed(2)} C {activeCandle.close.toFixed(2)}
+            <span className={netChange >= 0 ? 'tv-like-up' : 'tv-like-down'}>
+              {netChange >= 0 ? ' +' : ' '}{netChange.toFixed(2)} ({netPct.toFixed(2)}%)
+            </span>
+          </div>
+          <div className="tv-like-actions">
+            <button type="button" className={`tv-type-btn ${chartType === 'Candles' ? 'active' : ''}`} onClick={() => setChartType('Candles')}>
+              Candles
+            </button>
+            <button type="button" className={`tv-type-btn ${chartType === 'Line' ? 'active' : ''}`} onClick={() => setChartType('Line')}>
+              Line
+            </button>
+          </div>
+        </div>
+
+        <div className="tv-like-main">
+          <aside className="tv-like-left-rail" aria-label="Chart drawing tools">
+            <button type="button">+</button>
+            <button type="button">/</button>
+            <button type="button">T</button>
+            <button type="button">~</button>
+            <button type="button">⊕</button>
+            <button type="button">⌖</button>
+          </aside>
+
+          <div className="tv-like-chart-zone">
+            <svg
+              viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+              className="stock-chart tv-like-svg"
+              onMouseLeave={() => setHoveredIndex(null)}
+              aria-label={`${ticker} chart`}
+            >
+              <rect x={PADDING_X} y={PADDING_TOP} width={CHART_WIDTH - PADDING_X * 2} height={chartInnerHeight} fill="#ffffff" rx="8" />
+
+              {Array.from({ length: 6 }).map((_, i) => {
+                const y = PADDING_TOP + (priceRegionHeight / 5) * i;
+                const price = tvCeil - ((tvCeil - tvFloor) / 5) * i;
+                return (
+                  <g key={`tv-grid-${i}`}>
+                    <line x1={PADDING_X} y1={y} x2={CHART_WIDTH - PADDING_X} y2={y} stroke="rgba(148,163,184,0.35)" strokeDasharray="2 4" />
+                    <text x={CHART_WIDTH - PADDING_X + 8} y={y + 4} fill="#64748b" fontSize="11">
+                      {price.toFixed(2)}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {chartType === 'Line' ? (
+                <path d={closeLinePath} fill="none" stroke="#2563eb" strokeWidth="2.2" />
+              ) : (
+                tvVisible.map((c, idx) => {
+                  const x = PADDING_X + idx * tvStep + (tvStep - tvCandleWidth) / 2;
+                  const bodyTop = tvYFromPrice(Math.max(c.open, c.close));
+                  const bodyBottom = tvYFromPrice(Math.min(c.open, c.close));
+                  const highY = tvYFromPrice(c.high);
+                  const lowY = tvYFromPrice(c.low);
+                  const isBull = c.close >= c.open;
+                  const color = isBull ? '#0ea5a4' : '#ef4444';
+                  const volY = tvYFromVolume(c.volume);
+                  return (
+                    <g key={c.date}>
+                      <line x1={x + tvCandleWidth / 2} y1={highY} x2={x + tvCandleWidth / 2} y2={lowY} stroke={color} strokeWidth="1.4" />
+                      <rect
+                        x={x}
+                        y={bodyTop}
+                        width={tvCandleWidth}
+                        height={Math.max(2, bodyBottom - bodyTop)}
+                        fill={color}
+                        opacity={hoveredIndex === idx ? 1 : 0.9}
+                      />
+                      <rect x={x} y={volY} width={tvCandleWidth} height={PADDING_TOP + chartInnerHeight - volY} fill={color} opacity="0.24" />
+                      <rect
+                        x={x - Math.max(1, tvStep * 0.18)}
+                        y={PADDING_TOP}
+                        width={tvStep + Math.max(2, tvStep * 0.36)}
+                        height={chartInnerHeight}
+                        fill="transparent"
+                        onMouseEnter={() => setHoveredIndex(idx)}
+                        style={{ cursor: 'crosshair' }}
+                      />
+                    </g>
+                  );
+                })
+              )}
+
+              <path d={tvMa9Path} fill="none" stroke="#eab308" strokeWidth="1.8" opacity="0.9" />
+              <path d={tvMa21Path} fill="none" stroke="#7c3aed" strokeWidth="1.8" opacity="0.9" />
+
+              {hoveredIndex !== null && (
+                <line
+                  x1={PADDING_X + hoveredIndex * tvStep + tvStep / 2}
+                  y1={PADDING_TOP}
+                  x2={PADDING_X + hoveredIndex * tvStep + tvStep / 2}
+                  y2={PADDING_TOP + chartInnerHeight}
+                  stroke="rgba(71,85,105,0.65)"
+                  strokeDasharray="3 4"
+                />
+              )}
+
+              {tvVisible.map((c, idx) => {
+                if (idx % Math.max(1, Math.floor(tvVisible.length / 7)) !== 0) return null;
+                return (
+                  <text
+                    key={`tv-x-${c.date}`}
+                    x={PADDING_X + idx * tvStep + tvStep / 2}
+                    y={CHART_HEIGHT - 12}
+                    textAnchor="middle"
+                    fill="#64748b"
+                    fontSize="11"
+                  >
+                    {c.date.slice(5)}
+                  </text>
+                );
+              })}
+            </svg>
+
+            {hoveredIndex !== null && (
+              <div className="chart-tooltip tv-like-tooltip">
+                <div className="tooltip-date">{tvVisible[hoveredIndex].date}</div>
+                <div className="tooltip-price">O {tvVisible[hoveredIndex].open.toFixed(2)} H {tvVisible[hoveredIndex].high.toFixed(2)}</div>
+                <div className="tooltip-price">L {tvVisible[hoveredIndex].low.toFixed(2)} C {tvVisible[hoveredIndex].close.toFixed(2)}</div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="tv-like-bottom-bar">
+          {(['1D', '5D', '1M', '3M', '6M', 'YTD', '1Y', '5Y', 'ALL'] as TvTimeframe[]).map((tf) => (
+            <button
+              key={tf}
+              type="button"
+              className={`tv-bottom-tf-btn ${tvTimeframe === tf ? 'active' : ''}`}
+              onClick={() => setTvTimeframe(tf)}
+            >
+              {tf}
+            </button>
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className={`tv-chart ${isMini ? 'tv-chart-mini' : 'tv-chart-full'}`}>
