@@ -212,16 +212,29 @@ const Signup = ({ onSwitchToLogin }: SignupProps) => {
                       {[0, 1, 2, 3, 4, 5].map((i) => (
                         <input
                           key={i}
+                          ref={(el) => (window as any)[`otp-input-${i}`] = el}
                           type="text"
                           maxLength={1}
                           value={formData.otp[i] || ''}
                           onChange={(e) => {
                             const newOtp = formData.otp.split('');
-                            newOtp[i] = e.target.value;
+                            newOtp[i] = e.target.value.replace(/[^0-9]/g, '');
+                            const newOtpStr = newOtp.join('');
                             setFormData(prev => ({
                               ...prev,
-                              otp: newOtp.join('')
+                              otp: newOtpStr
                             }));
+                            // Auto-advance to next field
+                            if (newOtp[i] && i < 5) {
+                              const nextInput = (window as any)[`otp-input-${i + 1}`];
+                              if (nextInput) nextInput.focus();
+                            }
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Backspace' && !formData.otp[i] && i > 0) {
+                              const prevInput = (window as any)[`otp-input-${i - 1}`];
+                              if (prevInput) prevInput.focus();
+                            }
                           }}
                           className="otp-input"
                           inputMode="numeric"

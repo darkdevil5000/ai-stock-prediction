@@ -29,8 +29,21 @@ export interface AnalyticsResponse {
   signal: string;
 }
 
+export interface NotebookMetricsResponse {
+  randomForestAccuracy: number;
+  xgboostAccuracy: number;
+  lstmAccuracy: number;
+  ensembleAccuracy: number;
+  twoStageValidationAccuracy: number;
+  twoStageTestAccuracy: number;
+  twoStageTestCoverage: number;
+  precisionFirstValidationAccuracy: number;
+  precisionFirstTestAccuracy: number;
+  precisionFirstTestCoverage: number;
+}
+
 // Backend API base URL
-const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8000';
+const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || 'http://localhost:8001';
 
 const buildUrl = (path: string, params: Record<string, string>) => {
   const url = new URL(path, BACKEND_URL);
@@ -43,17 +56,23 @@ const request = async <T>(path: string, params: Record<string, string>): Promise
   console.log(`Fetching from: ${url}`);
 
   try {
-    const response = await fetch(url);
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 15000); // 15 second timeout
+
+    const response = await fetch(url, { signal: controller.signal });
+    clearTimeout(timeoutId);
 
     if (!response.ok) {
       const errorText = await response.text();
       console.error(`API Error ${response.status}:`, errorText);
-      throw new Error(`API request failed with ${response.status}: ${errorText}`);
+      throw new Error(`API request failed with ${response.status}`);
     }
 
     return response.json();
   } catch (error) {
-    if (error instanceof TypeError) {
+    const errorName = error instanceof Error ? error.name : '';
+    if (error instanceof TypeError || errorName === 'AbortError') {
+      console.error('Connection error:', error);
       throw new Error(`Backend connection failed. Is the server running at ${BACKEND_URL}?`);
     }
     throw error;
@@ -63,16 +82,26 @@ const request = async <T>(path: string, params: Record<string, string>): Promise
 export const fetchSummary = (ticker: string) => request<SummaryResponse>('/api/summary', { ticker });
 export const fetchPrediction = (ticker: string) => request<PredictionResponse>('/api/prediction', { ticker });
 export const fetchAnalytics = (ticker: string) => request<AnalyticsResponse>('/api/analytics', { ticker });
+export const fetchNotebookMetrics = () => request<NotebookMetricsResponse>('/api/notebook-metrics', {});
 export const fetchAllAnalytics = () => {
   const url = new URL('/api/analytics/all', BACKEND_URL);
   console.log(`Fetching from: ${url.toString()}`);
-  return fetch(url.toString()).then(res => {
-    if (!res.ok) throw new Error(`Analytics failed: ${res.status}`);
-    return res.json() as Promise<AnalyticsResponse[]>;
-  }).catch(error => {
-    if (error instanceof TypeError) {
-      throw new Error(`Backend connection failed. Is the server running at ${BACKEND_URL}?`);
-    }
-    throw error;
-  });
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+
+  return fetch(url.toString(), { signal: controller.signal })
+    .then(res => {
+      clearTimeout(timeoutId);
+      if (!res.ok) throw new Error(`Analytics failed: ${res.status}`);
+      return res.json() as Promise<AnalyticsResponse[]>;
+    })
+    .catch(error => {
+      clearTimeout(timeoutId);
+      const errorName = error instanceof Error ? error.name : '';
+      if (error instanceof TypeError || errorName === 'AbortError') {
+        throw new Error(`Backend connection failed. Is the server running at ${BACKEND_URL}?`);
+      }
+      throw error;
+    });
 };

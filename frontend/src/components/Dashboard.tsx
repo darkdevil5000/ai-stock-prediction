@@ -37,6 +37,7 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
 
   // Load all stocks data on mount
   useEffect(() => {
+    console.log('🚀 Dashboard component mounted, loading stocks...');
     loadAllStocks();
   }, []);
 
@@ -65,6 +66,8 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
 
   const loadAllStocks = async () => {
     setIsLoadingAll(true);
+    console.log('📊 Dashboard: Starting to load all stocks...');
+
     const promise = DEFAULT_TICKERS.map((ticker) =>
       (async () => {
         return {
@@ -84,10 +87,12 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
     const fetchPromises = DEFAULT_TICKERS.map((ticker) =>
       (async () => {
         try {
+          console.log(`📈 Fetching ${ticker}...`);
           const [summaryData, predictionData] = await Promise.all([
             fetchSummary(ticker),
             fetchPrediction(ticker),
           ]);
+          console.log(`✅ ${ticker} loaded successfully`);
 
           return {
             ticker,
@@ -98,6 +103,7 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
           };
         } catch (err) {
           const errorMsg = err instanceof Error ? err.message : 'Failed to load data';
+          console.error(`❌ Error loading ${ticker}:`, errorMsg);
           return {
             ticker,
             summary: null,
@@ -109,8 +115,14 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
       })()
     );
 
-    const loadedStocks = await Promise.all(fetchPromises);
-    setStocks(loadedStocks);
+    try {
+      const loadedStocks = await Promise.all(fetchPromises);
+      setStocks(loadedStocks);
+      const successCount = loadedStocks.filter(s => !s.error).length;
+      console.log(`✨ Dashboard loaded: ${successCount}/${DEFAULT_TICKERS.length} stocks`);
+    } catch (err) {
+      console.error('💥 Fatal error loading all stocks:', err);
+    }
     setIsLoadingAll(false);
   };
 

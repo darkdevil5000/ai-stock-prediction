@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { fetchAllAnalytics, AnalyticsResponse } from '../api';
+import { fetchAllAnalytics, fetchNotebookMetrics, AnalyticsResponse, NotebookMetricsResponse } from '../api';
 
 const PieChart = ({
   data,
@@ -75,6 +75,7 @@ const PieChart = ({
 const Analytics = () => {
   const [timePeriod, setTimePeriod] = useState('month');
   const [analyticsData, setAnalyticsData] = useState<AnalyticsResponse[]>([]);
+  const [notebookMetrics, setNotebookMetrics] = useState<NotebookMetricsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -82,8 +83,12 @@ const Analytics = () => {
     const loadAnalytics = async () => {
       try {
         setLoading(true);
-        const data = await fetchAllAnalytics();
+        const [data, notebook] = await Promise.all([
+          fetchAllAnalytics(),
+          fetchNotebookMetrics(),
+        ]);
         setAnalyticsData(data);
+        setNotebookMetrics(notebook);
         setError(null);
       } catch (err) {
         const errorMsg = err instanceof Error ? err.message : 'Failed to load analytics';
@@ -153,6 +158,53 @@ const Analytics = () => {
 
       {!loading && !error && analyticsData.length > 0 && (
         <>
+          {notebookMetrics && (
+            <div className="analytics-table-container" style={{ marginBottom: '20px' }}>
+              <h3>Latest Notebook Model Metrics</h3>
+              <table className="analytics-table">
+                <thead>
+                  <tr>
+                    <th>Model/Policy</th>
+                    <th>Accuracy</th>
+                    <th>Coverage</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td><strong>Random Forest</strong></td>
+                    <td>{notebookMetrics.randomForestAccuracy.toFixed(2)}%</td>
+                    <td>100.00%</td>
+                  </tr>
+                  <tr>
+                    <td><strong>XGBoost</strong></td>
+                    <td>{notebookMetrics.xgboostAccuracy.toFixed(2)}%</td>
+                    <td>100.00%</td>
+                  </tr>
+                  <tr>
+                    <td><strong>LSTM</strong></td>
+                    <td>{notebookMetrics.lstmAccuracy.toFixed(2)}%</td>
+                    <td>100.00%</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Ensemble</strong></td>
+                    <td>{notebookMetrics.ensembleAccuracy.toFixed(2)}%</td>
+                    <td>100.00%</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Two-stage policy (test)</strong></td>
+                    <td>{notebookMetrics.twoStageTestAccuracy.toFixed(2)}%</td>
+                    <td>{notebookMetrics.twoStageTestCoverage.toFixed(2)}%</td>
+                  </tr>
+                  <tr>
+                    <td><strong>Precision-first policy (test)</strong></td>
+                    <td>{notebookMetrics.precisionFirstTestAccuracy.toFixed(2)}%</td>
+                    <td>{notebookMetrics.precisionFirstTestCoverage.toFixed(2)}%</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+
           {/* Performance Cards */}
           <div className="performance-cards">
             {performanceMetrics.map((metric, idx) => (
