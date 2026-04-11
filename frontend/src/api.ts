@@ -42,6 +42,21 @@ export interface NotebookMetricsResponse {
   precisionFirstTestCoverage: number;
 }
 
+export interface AIAnalysisResponse {
+  ticker: string;
+  resolvedTicker: string;
+  companyName: string;
+  sector: string;
+  industry: string;
+  exchange: string;
+  currency: string;
+  overview: string;
+  recommendation: 'BUY' | 'HOLD' | 'AVOID';
+  recommendationScore: number;
+  confidence: number;
+  keySignals: string[];
+}
+
 // Backend API base URL
 const BACKEND_URL =
   import.meta.env.VITE_BACKEND_URL ||
@@ -86,6 +101,7 @@ const request = async <T>(path: string, params: Record<string, string>): Promise
 export const fetchSummary = (ticker: string) => request<SummaryResponse>('/api/summary', { ticker });
 export const fetchPrediction = (ticker: string) => request<PredictionResponse>('/api/prediction', { ticker });
 export const fetchAnalytics = (ticker: string) => request<AnalyticsResponse>('/api/analytics', { ticker });
+export const fetchAIAnalysis = (ticker: string) => request<AIAnalysisResponse>('/api/ai-analysis', { ticker });
 export const fetchNotebookMetrics = () => request<NotebookMetricsResponse>('/api/notebook-metrics', {});
 export const fetchAllAnalytics = () => {
   const url = new URL('/api/analytics/all', BACKEND_URL);

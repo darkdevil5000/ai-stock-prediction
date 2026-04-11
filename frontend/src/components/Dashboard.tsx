@@ -1,5 +1,6 @@
 import { useMemo, useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
+import { fetchPrediction, fetchSummary } from '../api';
 import type { PredictionResponse, SummaryResponse } from '../api';
 import StockCard from './StockCard';
 import StockChart from './StockChart';
@@ -32,6 +33,8 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'analytics' | 'watchlist'>('dashboard');
   const [searchTicker, setSearchTicker] = useState('');
   const [selectedTicker, setSelectedTicker] = useState(DEFAULT_TICKERS[0]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
 
   // Load all stocks data on mount
   useEffect(() => {
@@ -74,13 +77,50 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
     return stocks.filter((s) => s.ticker.includes(needle));
   }, [stocks, searchTicker]);
 
-  const handleSearchClick = () => {
-    const found = stocks.find((s) => s.ticker === searchTicker.trim().toUpperCase());
-    if (!found) {
-      alert('Ticker not found in static dataset.');
+  const handleSearchClick = async () => {
+    const needle = searchTicker.trim().toUpperCase();
+    if (!needle) return;
+
+    const found = stocks.find((s) => s.ticker === needle || s.summary?.ticker === needle);
+    if (found) {
+      setSelectedTicker(found.ticker);
+      setSearchError(null);
       return;
     }
-    setSelectedTicker(searchTicker.trim().toUpperCase());
+
+    setSearchLoading(true);
+    setSearchError(null);
+    try {
+      const [summary, prediction] = await Promise.all([
+        fetchSummary(needle),
+        fetchPrediction(needle),
+      ]);
+
+      const resolvedTicker = summary.ticker;
+      const newStock: StockData = {
+        ticker: resolvedTicker,
+        summary,
+        prediction,
+        loading: false,
+      };
+
+      setStocks((prev) => {
+        const existsIndex = prev.findIndex((s) => s.ticker === resolvedTicker);
+        if (existsIndex >= 0) {
+          const next = [...prev];
+          next[existsIndex] = newStock;
+          return next;
+        }
+        return [newStock, ...prev];
+      });
+      setSelectedTicker(resolvedTicker);
+      setSearchTicker(resolvedTicker);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Unable to load ticker data.';
+      setSearchError(message);
+    } finally {
+      setSearchLoading(false);
+    }
   };
 
   const selectedStock = useMemo(() => {
@@ -124,9 +164,9 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
         </div>
 
         <div className="header-right">
-          <div className="ws-status" title="Loaded from static dataset">
+          <div className="ws-status" title="Static + searchable market feed">
             <span className="ws-indicator connected"></span>
-            <span className="ws-text">DATASET</span>
+            <span className="ws-text">HYBRID</span>
           </div>
           <input
             className="watchlist-input"
@@ -134,8 +174,18 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
             placeholder="Find ticker"
             value={searchTicker}
             onChange={(e) => setSearchTicker(e.target.value.toUpperCase())}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                void handleSearchClick();
+              }
+            }}
           />
-          <button className="icon-btn" onClick={handleSearchClick} title="Search ticker in dataset">
+          <button
+            className="icon-btn"
+            onClick={() => void handleSearchClick()}
+            title="Search global ticker (NSE fallback enabled)"
+            disabled={searchLoading}
+          >
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <circle cx="11" cy="11" r="8" />
               <path d="m21 21-4.35-4.35" />
@@ -152,6 +202,7 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
       <section className="welcome-section">
         <h1 className="welcome-title">Welcome back, {user?.name || 'Guest'}</h1>
         <p className="welcome-subtitle">Real-time AI stock predictions and analysis</p>
+        {searchError && <p className="error-text">{searchError}</p>}
       </section>
 
       {/* Refresh Button */}

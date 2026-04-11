@@ -58,6 +58,21 @@ class NotebookMetricsResponse(BaseModel):
     precisionFirstTestCoverage: float
 
 
+class AIAnalysisResponse(BaseModel):
+    ticker: str
+    resolvedTicker: str
+    companyName: str
+    sector: str
+    industry: str
+    exchange: str
+    currency: str
+    overview: str
+    recommendation: str
+    recommendationScore: float
+    confidence: float
+    keySignals: List[str]
+
+
 app = FastAPI(title='AI Stock Market Prediction & Trading Insight API')
 app.add_middleware(
     CORSMiddleware,
@@ -112,35 +127,77 @@ def next_business_date(start: date) -> date:
     return candidate
 
 
-def load_ticker_data(ticker: str, days: int = 240) -> pd.DataFrame:
+def _symbol_candidates(ticker: str) -> List[str]:
+    t = ticker.upper().strip()
+    candidates: List[str] = []
+
+    # Index aliases
+    if t in {'NIFTY', 'NIFTY50', 'NIFTY 50'}:
+        candidates.append('^NSEI')
+    if t in {'BANKNIFTY', 'NIFTYBANK'}:
+        candidates.append('^NSEBANK')
+
+    candidates.append(t)
+
+    # NSE/BSE fallback for equities without explicit suffix
+    if not t.startswith('^') and '.' not in t:
+        candidates.append(f'{t}.NS')
+        candidates.append(f'{t}.BO')
+
+    # Remove duplicates while preserving order
+    unique: List[str] = []
+    for c in candidates:
+        if c not in unique:
+            unique.append(c)
+    return unique
+
+
+def load_ticker_data(ticker: str, days: int = 240, return_symbol: bool = False):
     import warnings
     ticker = ticker.upper().strip()
     if not ticker:
         raise HTTPException(status_code=400, detail='Ticker is required.')
 
+    periods = [f'{days}d', f'{max(days, 730)}d', '5y']
+    best_symbol = ''
+    best_df: pd.DataFrame | None = None
+
     max_retries = 3
     for attempt in range(max_retries):
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter('ignore')
-                df = yf.download(ticker, period=f'{days}d', interval='1d', progress=False)
+            for symbol in _symbol_candidates(ticker):
+                for period in periods:
+                    with warnings.catch_warnings():
+                        warnings.simplefilter('ignore')
+                        df = yf.download(symbol, period=period, interval='1d', progress=False)
 
-            if df is None or df.empty or (isinstance(df, pd.DataFrame) and len(df) < 10):
-                if attempt < max_retries - 1:
-                    time.sleep(1 + attempt)
-                    continue
-                raise HTTPException(status_code=404, detail=f'No data available for {ticker}.')
+                    if df is None or df.empty or (isinstance(df, pd.DataFrame) and len(df) < 10):
+                        continue
 
-            # Handle multi-level columns from yfinance
-            if isinstance(df.columns, pd.MultiIndex):
-                df.columns = df.columns.droplevel(1)
+                    if isinstance(df.columns, pd.MultiIndex):
+                        df.columns = df.columns.droplevel(1)
 
-            # Ensure Close column exists
-            if 'Close' not in df.columns:
-                raise ValueError(f'Close price data not found for {ticker}')
+                    if 'Close' not in df.columns:
+                        continue
 
-            df.index = pd.to_datetime(df.index)
-            return df
+                    df.index = pd.to_datetime(df.index)
+
+                    # Keep the best dataset length and prefer >=45 points for charting.
+                    if best_df is None or len(df) > len(best_df):
+                        best_df = df
+                        best_symbol = symbol
+
+                    if len(df) >= 45:
+                        return (symbol, df) if return_symbol else df
+
+            if best_df is not None:
+                return (best_symbol, best_df) if return_symbol else best_df
+
+            if attempt < max_retries - 1:
+                time.sleep(1 + attempt)
+                continue
+
+            raise HTTPException(status_code=404, detail=f'No data available for {ticker}.')
         except HTTPException:
             raise
         except Exception as e:
@@ -149,6 +206,79 @@ def load_ticker_data(ticker: str, days: int = 240) -> pd.DataFrame:
                 time.sleep(1 + attempt)
             else:
                 raise HTTPException(status_code=503, detail=f'Failed to fetch data for {ticker}')
+
+
+def _company_info(symbol: str) -> dict:
+    try:
+        obj = yf.Ticker(symbol)
+        info = obj.get_info() or {}
+    except Exception:
+        info = {}
+
+    return {
+        'companyName': info.get('longName') or info.get('shortName') or symbol,
+        'sector': info.get('sector') or 'Unknown',
+        'industry': info.get('industry') or 'Unknown',
+        'exchange': info.get('exchange') or 'Unknown',
+        'currency': info.get('currency') or 'USD',
+        'overview': info.get('longBusinessSummary') or f'{symbol} is listed on Yahoo Finance. Detailed company profile is currently unavailable.',
+    }
+
+
+def _ai_recommendation(closes: pd.Series) -> tuple[str, float, float, List[str]]:
+    last_close = float(closes.iloc[-1])
+    sma20 = float(closes.rolling(20).mean().iloc[-1])
+    sma50 = float(closes.rolling(50).mean().iloc[-1]) if len(closes) >= 50 else sma20
+
+    delta = closes.diff()
+    gain = (delta.where(delta > 0, 0)).rolling(window=14).mean()
+    loss = (-delta.where(delta < 0, 0)).rolling(window=14).mean().replace(0, 1e-6)
+    rsi = float((100 - (100 / (1 + (gain / loss)))).iloc[-1])
+
+    score = 0.0
+    signals: List[str] = []
+
+    if last_close > sma20:
+        score += 0.35
+        signals.append('Price above 20-day trend line')
+    else:
+        signals.append('Price below 20-day trend line')
+
+    if last_close > sma50:
+        score += 0.30
+        signals.append('Price above 50-day trend line')
+    else:
+        signals.append('Price below 50-day trend line')
+
+    if rsi < 35:
+        score += 0.25
+        signals.append('RSI indicates oversold recovery zone')
+    elif rsi <= 65:
+        score += 0.18
+        signals.append('RSI is in balanced momentum zone')
+    else:
+        score -= 0.1
+        signals.append('RSI indicates overbought pressure')
+
+    recent_ret = float((closes.iloc[-1] / closes.iloc[max(0, len(closes) - 6)] - 1) * 100)
+    if recent_ret > 1.5:
+        score += 0.1
+        signals.append('Short-term momentum is positive')
+    elif recent_ret < -1.5:
+        score -= 0.1
+        signals.append('Short-term momentum is negative')
+
+    normalized = max(0.0, min(1.0, score))
+    confidence = round(45 + normalized * 50, 1)
+
+    if normalized >= 0.68:
+        rec = 'BUY'
+    elif normalized >= 0.45:
+        rec = 'HOLD'
+    else:
+        rec = 'AVOID'
+
+    return rec, round(normalized * 100, 2), confidence, signals
 
 
 def format_price_history(df: pd.DataFrame, limit: int = 45) -> List[PricePoint]:
@@ -216,7 +346,7 @@ def load_notebook_metrics() -> NotebookMetricsResponse:
 @app.get('/api/summary', response_model=SummaryResponse)
 async def get_summary(ticker: str = Query(..., min_length=1, max_length=10)):
     try:
-        df = load_ticker_data(ticker)
+        resolved_ticker, df = load_ticker_data(ticker, return_symbol=True)
         closes = df['Close'].dropna()
         if len(closes) < 10:
             raise HTTPException(status_code=400, detail='Not enough data for summary.')
@@ -240,7 +370,7 @@ async def get_summary(ticker: str = Query(..., min_length=1, max_length=10)):
             signal = 'Hold'
 
         return SummaryResponse(
-            ticker=ticker.upper(),
+            ticker=resolved_ticker,
             lastClose=last_close,
             changePercent=change_percent,
             signal=signal,
@@ -320,7 +450,7 @@ async def get_prediction(ticker: str = Query(..., min_length=1, max_length=10)):
 @app.get('/api/analytics', response_model=AnalyticsResponse)
 async def get_analytics(ticker: str = Query(..., min_length=1, max_length=10)):
     try:
-        df = load_ticker_data(ticker, days=520)
+        resolved_ticker, df = load_ticker_data(ticker, days=520, return_symbol=True)
         closes = df['Close'].dropna()
         if len(closes) < 20:
             raise HTTPException(status_code=400, detail='Not enough data for analytics.')
@@ -356,7 +486,7 @@ async def get_analytics(ticker: str = Query(..., min_length=1, max_length=10)):
         roi = round(float(np.sum(strategy_returns)) * 100, 2)
 
         return AnalyticsResponse(
-            ticker=ticker.upper(),
+            ticker=resolved_ticker,
             accuracy=accuracy,
             trades=trades,
             roi=roi,
@@ -393,6 +523,37 @@ async def get_notebook_metrics():
         return load_notebook_metrics()
     except Exception as e:
         raise HTTPException(status_code=500, detail=f'Failed to load notebook metrics: {str(e)}')
+
+
+@app.get('/api/ai-analysis', response_model=AIAnalysisResponse)
+async def get_ai_analysis(ticker: str = Query(..., min_length=1, max_length=20)):
+    try:
+        resolved_ticker, df = load_ticker_data(ticker, days=760, return_symbol=True)
+        closes = df['Close'].dropna()
+        if len(closes) < 30:
+            raise HTTPException(status_code=400, detail='Not enough data for AI analysis.')
+
+        info = _company_info(resolved_ticker)
+        recommendation, score, confidence, signals = _ai_recommendation(closes)
+
+        return AIAnalysisResponse(
+            ticker=ticker.upper(),
+            resolvedTicker=resolved_ticker,
+            companyName=info['companyName'],
+            sector=info['sector'],
+            industry=info['industry'],
+            exchange=info['exchange'],
+            currency=info['currency'],
+            overview=info['overview'],
+            recommendation=recommendation,
+            recommendationScore=score,
+            confidence=confidence,
+            keySignals=signals,
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f'Failed to generate AI analysis: {str(e)}')
 
 
 @app.websocket("/ws/prices")

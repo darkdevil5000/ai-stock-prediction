@@ -1,4 +1,5 @@
-import { PredictionResponse, SummaryResponse } from '../api';
+import { useEffect, useState } from 'react';
+import { fetchAIAnalysis, PredictionResponse, SummaryResponse, type AIAnalysisResponse } from '../api';
 import StockChart from './StockChart';
 
 interface PredictionModalProps {
@@ -10,6 +11,37 @@ interface PredictionModalProps {
 
 const PredictionModal = ({ ticker, summary, prediction, onClose }: PredictionModalProps) => {
   const isUp = prediction.direction.toUpperCase() === 'UP';
+  const [aiAnalysis, setAiAnalysis] = useState<AIAnalysisResponse | null>(null);
+  const [aiLoading, setAiLoading] = useState(true);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setAiLoading(true);
+    setAiError(null);
+
+    fetchAIAnalysis(ticker)
+      .then((data) => {
+        if (active) {
+          setAiAnalysis(data);
+        }
+      })
+      .catch((error) => {
+        if (active) {
+          setAiError(error instanceof Error ? error.message : 'AI analysis unavailable');
+        }
+      })
+      .finally(() => {
+        if (active) {
+          setAiLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [ticker]);
 
   const handlePrimaryAction = () => {
     const storageKey = 'ai_watch_intents';
@@ -18,8 +50,7 @@ const PredictionModal = ({ ticker, summary, prediction, onClose }: PredictionMod
     if (!current.includes(ticker)) {
       localStorage.setItem(storageKey, JSON.stringify([...current, ticker]));
     }
-    alert(`${ticker} has been saved to your action list.`);
-    onClose();
+    setActionMessage(`${ticker} has been added to your AI action list.`);
   };
 
   return (
@@ -55,6 +86,39 @@ const PredictionModal = ({ ticker, summary, prediction, onClose }: PredictionMod
             <StockChart data={summary.priceHistory} ticker={ticker} variant="full" />
           </div>
 
+          <div className="ai-analysis-box">
+            <div className="ai-analysis-title">AI Company Analysis</div>
+            {aiLoading ? (
+              <div className="ai-analysis-loading">Analyzing company fundamentals and trend behavior...</div>
+            ) : aiError ? (
+              <div className="ai-analysis-error">{aiError}</div>
+            ) : aiAnalysis ? (
+              <>
+                <div className="ai-analysis-headline-row">
+                  <div>
+                    <div className="ai-company-name">{aiAnalysis.companyName}</div>
+                    <div className="ai-company-meta">
+                      {aiAnalysis.sector} • {aiAnalysis.industry} • {aiAnalysis.exchange}
+                    </div>
+                  </div>
+                  <div className={`ai-rec-chip ai-rec-${aiAnalysis.recommendation.toLowerCase()}`}>
+                    {aiAnalysis.recommendation}
+                  </div>
+                </div>
+                <p className="ai-overview">{aiAnalysis.overview}</p>
+                <div className="ai-scores-row">
+                  <span>AI Score: {aiAnalysis.recommendationScore.toFixed(1)}%</span>
+                  <span>Confidence: {aiAnalysis.confidence.toFixed(1)}%</span>
+                </div>
+                <ul className="ai-signal-list">
+                  {aiAnalysis.keySignals.map((signal) => (
+                    <li key={signal}>{signal}</li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
+          </div>
+
           {/* Model Metrics */}
           <div className="metrics-grid">
             <div className="metric-card">
@@ -87,8 +151,9 @@ const PredictionModal = ({ ticker, summary, prediction, onClose }: PredictionMod
 
           {/* Disclaimer */}
           <div className="disclaimer">
-            ⚠️ This is an AI prediction based on historical data analysis. Always do your own research before making trading decisions.
+            ⚠️ This AI guidance is informational and based on historical/market signals. Always verify fundamentals and risk before trading.
           </div>
+          {actionMessage && <div className="ai-action-toast">{actionMessage}</div>}
         </div>
 
         <div className="modal-footer">
