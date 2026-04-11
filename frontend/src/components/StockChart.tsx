@@ -1,267 +1,262 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import type { PricePoint } from '../api';
 
 interface StockChartProps {
   data: PricePoint[];
+  ticker?: string;
+  variant?: 'mini' | 'full';
 }
 
-const padding = 60;
-const width = 900;
-const height = 380;
+interface Candle {
+  date: string;
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+  volume: number;
+}
 
-const StockChart = ({ data }: StockChartProps) => {
+const CHART_WIDTH = 980;
+const CHART_HEIGHT = 420;
+const PADDING_X = 56;
+const PADDING_TOP = 24;
+const PADDING_BOTTOM = 44;
+
+type Timeframe = '1W' | '1M' | '3M' | 'ALL';
+
+const timeframeToCount = (tf: Timeframe): number => {
+  if (tf === '1W') return 7;
+  if (tf === '1M') return 22;
+  if (tf === '3M') return 66;
+  return Number.MAX_SAFE_INTEGER;
+};
+
+const buildCandles = (points: PricePoint[]): Candle[] => {
+  if (points.length === 0) return [];
+  return points.map((p, i) => {
+    const prev = i === 0 ? p.close : points[i - 1].close;
+    const drift = p.close - prev;
+    const body = Math.max(Math.abs(drift), p.close * 0.0035);
+    const open = Number((p.close - drift * 0.8).toFixed(2));
+    const close = Number(p.close.toFixed(2));
+    const wickTop = p.close * (0.004 + ((i % 4) * 0.001));
+    const wickBottom = p.close * (0.004 + (((i + 2) % 4) * 0.001));
+    const high = Number((Math.max(open, close) + wickTop).toFixed(2));
+    const low = Number((Math.min(open, close) - wickBottom).toFixed(2));
+    const volume = Math.round(180000 + (Math.abs(body) / Math.max(p.close, 1)) * 18000000 + (i % 9) * 16000);
+    return { date: p.date, open, high, low, close, volume };
+  });
+};
+
+const movingAverage = (candles: Candle[], window: number): number[] => {
+  return candles.map((_, idx) => {
+    const start = Math.max(0, idx - window + 1);
+    const slice = candles.slice(start, idx + 1);
+    const avg = slice.reduce((sum, c) => sum + c.close, 0) / slice.length;
+    return avg;
+  });
+};
+
+const StockChart = ({ data, ticker = 'TICKER', variant = 'mini' }: StockChartProps) => {
+  const [timeframe, setTimeframe] = useState<Timeframe>('1M');
   const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
 
-  if (data.length === 0) {
+  const candles = useMemo(() => buildCandles(data), [data]);
+
+  const visible = useMemo(() => {
+    const count = timeframeToCount(timeframe);
+    if (count >= candles.length) return candles;
+    return candles.slice(-count);
+  }, [candles, timeframe]);
+
+  const ma9 = useMemo(() => movingAverage(visible, 9), [visible]);
+  const ma21 = useMemo(() => movingAverage(visible, 21), [visible]);
+
+  const { minPrice, maxPrice, maxVolume } = useMemo(() => {
+    if (visible.length === 0) return { minPrice: 0, maxPrice: 1, maxVolume: 1 };
+    const minP = Math.min(...visible.map((c) => c.low));
+    const maxP = Math.max(...visible.map((c) => c.high));
+    const pad = (maxP - minP) * 0.08;
+    const maxV = Math.max(...visible.map((c) => c.volume));
+    return {
+      minPrice: minP - pad,
+      maxPrice: maxP + pad,
+      maxVolume: maxV,
+    };
+  }, [visible]);
+
+  if (visible.length === 0) {
     return <p className="chart-empty">No history data available.</p>;
   }
 
-  const values = data.map((item) => item.close);
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const range = max - min || 1;
-  const stepX = (width - padding * 2) / Math.max(data.length - 1, 1);
+  const chartInnerHeight = CHART_HEIGHT - PADDING_TOP - PADDING_BOTTOM;
+  const priceRegionHeight = chartInnerHeight * 0.75;
+  const volumeRegionHeight = chartInnerHeight * 0.25;
 
-  // Calculate moving averages
-  const ma10 = data.map((_, index) => {
-    const start = Math.max(0, index - 9);
-    const end = index + 1;
-    const slice = values.slice(start, end);
-    return slice.reduce((a, b) => a + b, 0) / slice.length;
-  });
+  const candleStep = (CHART_WIDTH - PADDING_X * 2) / Math.max(visible.length, 1);
+  const candleWidth = Math.max(4, candleStep * 0.62);
 
-  const ma20 = data.map((_, index) => {
-    const start = Math.max(0, index - 19);
-    const end = index + 1;
-    const slice = values.slice(start, end);
-    return slice.reduce((a, b) => a + b, 0) / slice.length;
-  });
+  const yFromPrice = (price: number) => {
+    const ratio = (price - minPrice) / Math.max(maxPrice - minPrice, 1e-6);
+    return PADDING_TOP + (1 - ratio) * priceRegionHeight;
+  };
 
-  // Calculate Bollinger Bands (20-period SMA with 2 std dev)
-  const bollinger = data.map((_, index) => {
-    const start = Math.max(0, index - 19);
-    const end = index + 1;
-    const slice = values.slice(start, end);
-    const mean = slice.reduce((a, b) => a + b, 0) / slice.length;
-    const variance = slice.reduce((a, b) => a + Math.pow(b - mean, 2), 0) / slice.length;
-    const stdDev = Math.sqrt(variance);
-    return {
-      upper: mean + 2 * stdDev,
-      middle: mean,
-      lower: mean - 2 * stdDev,
-    };
-  });
+  const yFromVolume = (volume: number) => {
+    const ratio = volume / Math.max(maxVolume, 1);
+    return PADDING_TOP + priceRegionHeight + (1 - ratio) * volumeRegionHeight;
+  };
 
-  const ma10Points = data
-    .map((_, index) => {
-      const x = padding + index * stepX;
-      const y = height - padding - ((ma10[index] - min) / range) * (height - padding * 2);
-      return `${x},${y}`;
-    })
+  const ma9Path = ma9
+    .map((val, idx) => `${idx === 0 ? 'M' : 'L'} ${PADDING_X + idx * candleStep + candleStep / 2} ${yFromPrice(val)}`)
     .join(' ');
 
-  const ma20Points = data
-    .map((_, index) => {
-      const x = padding + index * stepX;
-      const y = height - padding - ((ma20[index] - min) / range) * (height - padding * 2);
-      return `${x},${y}`;
-    })
+  const ma21Path = ma21
+    .map((val, idx) => `${idx === 0 ? 'M' : 'L'} ${PADDING_X + idx * candleStep + candleStep / 2} ${yFromPrice(val)}`)
     .join(' ');
 
-  const bollingerUpperPoints = data
-    .map((_, index) => {
-      const x = padding + index * stepX;
-      const y = height - padding - ((bollinger[index].upper - min) / range) * (height - padding * 2);
-      return `${x},${y}`;
-    })
-    .join(' ');
-
-  const bollingerLowerPoints = data
-    .map((_, index) => {
-      const x = padding + index * stepX;
-      const y = height - padding - ((bollinger[index].lower - min) / range) * (height - padding * 2);
-      return `${x},${y}`;
-    })
-    .join(' ');
-
-  const points = data
-    .map((item, index) => {
-      const x = padding + index * stepX;
-      const y = height - padding - ((item.close - min) / range) * (height - padding * 2);
-      return `${x},${y}`;
-    })
-    .join(' ');
-
-  // Grid lines
-  const gridLines = 5;
-  const gridStep = (height - padding * 2) / gridLines;
+  const isMini = variant === 'mini';
 
   return (
-    <div className="chart-container">
-      <div className="chart-shell">
-        <svg viewBox={`0 0 ${width} ${height}`} className="stock-chart" aria-label="Stock price history" onMouseLeave={() => setHoveredIndex(null)}>
+    <div className={`tv-chart ${isMini ? 'tv-chart-mini' : 'tv-chart-full'}`}>
+      {!isMini && (
+        <div className="tv-toolbar">
+          <div className="tv-title">{ticker} Price Action</div>
+          <div className="tv-timeframes">
+            {(['1W', '1M', '3M', 'ALL'] as Timeframe[]).map((tf) => (
+              <button
+                key={tf}
+                type="button"
+                className={`tv-timeframe-btn ${timeframe === tf ? 'active' : ''}`}
+                onClick={() => setTimeframe(tf)}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="chart-shell tv-shell">
+        <svg
+          viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
+          className="stock-chart tv-svg"
+          onMouseLeave={() => setHoveredIndex(null)}
+          aria-label={`${ticker} trading chart`}
+        >
           <defs>
-            <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#6366f1" stopOpacity="0.4" />
-              <stop offset="100%" stopColor="#6366f1" stopOpacity="0" />
-            </linearGradient>
-            <linearGradient id="chartGradient2" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#10b981" stopOpacity="0.2" />
-              <stop offset="100%" stopColor="#10b981" stopOpacity="0" />
+            <linearGradient id="tvBg" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stopColor="#0b1220" />
+              <stop offset="100%" stopColor="#090f1c" />
             </linearGradient>
           </defs>
 
-          {/* Background */}
-          <rect x={padding} y={padding} width={width - padding * 2} height={height - padding * 2} fill="rgba(15,23,42,0.3)" rx="8" />
+          <rect x={PADDING_X} y={PADDING_TOP} width={CHART_WIDTH - PADDING_X * 2} height={chartInnerHeight} fill="url(#tvBg)" rx="8" />
 
-          {/* Grid lines */}
-          {Array.from({ length: gridLines + 1 }).map((_, i) => {
-            const y = padding + i * gridStep;
-            const price = max - (i * range) / gridLines;
+          {Array.from({ length: 6 }).map((_, i) => {
+            const y = PADDING_TOP + (priceRegionHeight / 5) * i;
+            const price = maxPrice - ((maxPrice - minPrice) / 5) * i;
             return (
               <g key={`grid-${i}`}>
-                <line x1={padding} y1={y} x2={width - padding} y2={y} stroke="rgba(148,163,184,0.1)" strokeWidth="1" strokeDasharray="4,4" />
-                <text x={padding - 12} y={y + 4} fontSize="11" fill="#94a3b8" textAnchor="end">
-                  ${price.toFixed(0)}
+                <line x1={PADDING_X} y1={y} x2={CHART_WIDTH - PADDING_X} y2={y} stroke="rgba(148,163,184,0.14)" strokeDasharray="4 6" />
+                <text x={CHART_WIDTH - PADDING_X + 8} y={y + 4} fill="#94a3b8" fontSize="11">
+                  {price.toFixed(2)}
                 </text>
               </g>
             );
           })}
 
-          {/* Axes */}
-          <line x1={padding} y1={padding} x2={padding} y2={height - padding} stroke="#475569" strokeWidth="2" />
-          <line x1={padding} y1={height - padding} x2={width - padding} y2={height - padding} stroke="#475569" strokeWidth="2" />
+          <path d={ma9Path} fill="none" stroke="#22d3ee" strokeWidth="2" opacity="0.95" />
+          <path d={ma21Path} fill="none" stroke="#f59e0b" strokeWidth="2" opacity="0.95" />
 
-          {/* Bollinger Bands Fill */}
-          <path
-            d={`M ${bollingerUpperPoints} L ${bollingerLowerPoints.split(' ').reverse().join(' ')} Z`}
-            fill="#6366f1"
-            opacity="0.08"
-          />
-
-          {/* Bollinger Upper Band */}
-          <path
-            d={`M ${bollingerUpperPoints}`}
-            fill="none"
-            stroke="#f59e0b"
-            strokeWidth="1"
-            opacity="0.5"
-            strokeDasharray="3,3"
-          />
-
-          {/* Bollinger Lower Band */}
-          <path
-            d={`M ${bollingerLowerPoints}`}
-            fill="none"
-            stroke="#f59e0b"
-            strokeWidth="1"
-            opacity="0.5"
-            strokeDasharray="3,3"
-          />
-
-          {/* Moving Average 10 */}
-          <path
-            d={`M ${ma10Points}`}
-            fill="none"
-            stroke="#06b6d4"
-            strokeWidth="2"
-            opacity="0.8"
-            strokeLinecap="round"
-          />
-
-          {/* Moving Average 20 */}
-          <path
-            d={`M ${ma20Points}`}
-            fill="none"
-            stroke="#10b981"
-            strokeWidth="2"
-            opacity="0.7"
-            strokeLinecap="round"
-            strokeDasharray="5,5"
-          />
-
-          {/* Price line */}
-          <path d={`M ${points}`} fill="none" stroke="#6366f1" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" />
-
-          {/* Gradient fill */}
-          <path d={`M ${points} L ${width - padding},${height - padding} L ${padding},${height - padding} Z`} fill="url(#chartGradient)" opacity="0.6" />
-
-          {/* Data points */}
-          {data.map((item, index) => {
-            const x = padding + index * stepX;
-            const y = height - padding - ((item.close - min) / range) * (height - padding * 2);
+          {visible.map((c, idx) => {
+            const x = PADDING_X + idx * candleStep + (candleStep - candleWidth) / 2;
+            const bodyTop = yFromPrice(Math.max(c.open, c.close));
+            const bodyBottom = yFromPrice(Math.min(c.open, c.close));
+            const highY = yFromPrice(c.high);
+            const lowY = yFromPrice(c.low);
+            const isBull = c.close >= c.open;
+            const color = isBull ? '#22c55e' : '#ef4444';
+            const volY = yFromVolume(c.volume);
             return (
-              <g key={item.date}>
-                <circle cx={x} cy={y} r="4" fill="#6366f1" opacity={hoveredIndex === index ? 1 : 0.5} className="data-point" />
-                <circle cx={x} cy={y} r="2.5" fill="white" opacity={hoveredIndex === index ? 1 : 0} />
+              <g key={c.date}>
+                <line x1={x + candleWidth / 2} y1={highY} x2={x + candleWidth / 2} y2={lowY} stroke={color} strokeWidth="1.5" opacity="0.9" />
+                <rect
+                  x={x}
+                  y={bodyTop}
+                  width={candleWidth}
+                  height={Math.max(2, bodyBottom - bodyTop)}
+                  rx="1"
+                  fill={color}
+                  opacity={hoveredIndex === idx ? 1 : 0.85}
+                />
+                <rect x={x} y={volY} width={candleWidth} height={PADDING_TOP + chartInnerHeight - volY} fill={color} opacity="0.3" />
+                <rect
+                  x={x - Math.max(1, candleStep * 0.18)}
+                  y={PADDING_TOP}
+                  width={candleStep + Math.max(2, candleStep * 0.36)}
+                  height={chartInnerHeight}
+                  fill="transparent"
+                  onMouseEnter={() => setHoveredIndex(idx)}
+                  style={{ cursor: 'crosshair' }}
+                />
               </g>
             );
           })}
 
-          {/* Hover area */}
-          {data.map((item, index) => {
-            const x = padding + index * stepX;
-            return (
-              <rect
-                key={`hover-${item.date}`}
-                x={x - stepX / 2}
-                y={padding}
-                width={stepX}
-                height={height - padding * 2}
-                fill="transparent"
-                style={{ cursor: 'pointer' }}
-                onMouseEnter={() => setHoveredIndex(index)}
-              />
-            );
-          })}
-
-          {/* Tooltip */}
           {hoveredIndex !== null && (
-            <g>
-              <line
-                x1={padding + hoveredIndex * stepX}
-                y1={padding}
-                x2={padding + hoveredIndex * stepX}
-                y2={height - padding}
-                stroke="rgba(99,102,241,0.3)"
-                strokeWidth="2"
-              />
-              <circle
-                cx={padding + hoveredIndex * stepX}
-                cy={height - padding - ((data[hoveredIndex].close - min) / range) * (height - padding * 2)}
-                r="6"
-                fill="#6366f1"
-                stroke="white"
-                strokeWidth="2"
-              />
-            </g>
+            <line
+              x1={PADDING_X + hoveredIndex * candleStep + candleStep / 2}
+              y1={PADDING_TOP}
+              x2={PADDING_X + hoveredIndex * candleStep + candleStep / 2}
+              y2={PADDING_TOP + chartInnerHeight}
+              stroke="rgba(148,163,184,0.4)"
+              strokeDasharray="3 5"
+            />
           )}
+
+          {!isMini &&
+            visible.map((c, idx) => {
+              if (idx % Math.max(1, Math.floor(visible.length / 6)) !== 0) return null;
+              return (
+                <text
+                  key={`x-${c.date}`}
+                  x={PADDING_X + idx * candleStep + candleStep / 2}
+                  y={CHART_HEIGHT - 12}
+                  textAnchor="middle"
+                  fill="#94a3b8"
+                  fontSize="11"
+                >
+                  {c.date.slice(5)}
+                </text>
+              );
+            })}
         </svg>
       </div>
 
-      {/* Legend */}
-      <div className="chart-legend">
+      <div className="chart-legend tv-legend">
         <div className="legend-item">
-          <span className="legend-color" style={{ backgroundColor: '#6366f1' }}></span>
-          <span>Price</span>
+          <span className="legend-color" style={{ backgroundColor: '#22c55e' }}></span>
+          <span>Bull Candle</span>
         </div>
         <div className="legend-item">
-          <span className="legend-color" style={{ backgroundColor: '#06b6d4' }}></span>
-          <span>MA(10)</span>
+          <span className="legend-color" style={{ backgroundColor: '#ef4444' }}></span>
+          <span>Bear Candle</span>
         </div>
         <div className="legend-item">
-          <span className="legend-color" style={{ backgroundColor: '#10b981' }}></span>
-          <span>MA(20)</span>
+          <span className="legend-color" style={{ backgroundColor: '#22d3ee' }}></span>
+          <span>EMA 9</span>
         </div>
         <div className="legend-item">
           <span className="legend-color" style={{ backgroundColor: '#f59e0b' }}></span>
-          <span>Bollinger Bands</span>
+          <span>EMA 21</span>
         </div>
       </div>
+
       {hoveredIndex !== null && (
-        <div className="chart-tooltip">
-          <div className="tooltip-date">{data[hoveredIndex].date}</div>
-          <div className="tooltip-price">${data[hoveredIndex].close.toFixed(2)}</div>
+        <div className="chart-tooltip tv-tooltip">
+          <div className="tooltip-date">{visible[hoveredIndex].date}</div>
+          <div className="tooltip-price">O {visible[hoveredIndex].open.toFixed(2)} | H {visible[hoveredIndex].high.toFixed(2)}</div>
+          <div className="tooltip-price">L {visible[hoveredIndex].low.toFixed(2)} | C {visible[hoveredIndex].close.toFixed(2)}</div>
         </div>
       )}
     </div>

@@ -6,14 +6,16 @@ interface StockCardProps {
   summary: SummaryResponse;
   prediction: PredictionResponse;
   onAIClick: () => void;
+  onSelect?: () => void;
+  isSelected?: boolean;
   loading?: boolean;
 }
 
-const StockCard = ({ summary, prediction, onAIClick, loading = false }: StockCardProps) => {
+const StockCard = ({ summary, prediction, onAIClick, onSelect, isSelected = false, loading = false }: StockCardProps) => {
   const [showDetails, setShowDetails] = useState(false);
 
   return (
-    <div className="stock-card">
+    <div className={`stock-card ${isSelected ? 'stock-card-selected' : ''}`} onClick={onSelect}>
       {/* Header */}
       <div className="stock-card-header">
         <div className="stock-info">
@@ -43,7 +45,7 @@ const StockCard = ({ summary, prediction, onAIClick, loading = false }: StockCar
 
       {/* Chart */}
       <div className="stock-chart-mini">
-        <StockChart data={summary.priceHistory} />
+        <StockChart data={summary.priceHistory} ticker={summary.ticker} variant="mini" />
       </div>
 
       {/* Metrics Grid */}
@@ -81,7 +83,10 @@ const StockCard = ({ summary, prediction, onAIClick, loading = false }: StockCar
         </div>
         <button
           className="ai-button"
-          onClick={onAIClick}
+          onClick={(e) => {
+            e.stopPropagation();
+            onAIClick();
+          }}
           disabled={loading}
         >
           {loading ? '⏳' : '🤖'} AI
@@ -92,7 +97,11 @@ const StockCard = ({ summary, prediction, onAIClick, loading = false }: StockCar
       <div className="stock-card-footer">
         <button
           className="details-btn"
-          onClick={() => setShowDetails(!showDetails)}
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            setShowDetails(!showDetails);
+          }}
         >
           {showDetails ? 'Hide Details' : 'Show Details'}
         </button>

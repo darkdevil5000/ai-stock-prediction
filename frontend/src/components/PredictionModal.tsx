@@ -1,12 +1,14 @@
-import { PredictionResponse } from '../api';
+import { PredictionResponse, SummaryResponse } from '../api';
+import StockChart from './StockChart';
 
 interface PredictionModalProps {
   ticker: string;
+  summary: SummaryResponse;
   prediction: PredictionResponse;
   onClose: () => void;
 }
 
-const PredictionModal = ({ ticker, prediction, onClose }: PredictionModalProps) => {
+const PredictionModal = ({ ticker, summary, prediction, onClose }: PredictionModalProps) => {
   const isUp = prediction.direction.toUpperCase() === 'UP';
 
   const handlePrimaryAction = () => {
@@ -47,6 +49,10 @@ const PredictionModal = ({ ticker, prediction, onClose }: PredictionModalProps) 
               </div>
               <div className="confidence-value">{prediction.confidence.toFixed(1)}%</div>
             </div>
+          </div>
+
+          <div className="modal-chart-wrap">
+            <StockChart data={summary.priceHistory} ticker={ticker} variant="full" />
           </div>
 
           {/* Model Metrics */}

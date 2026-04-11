@@ -2,6 +2,7 @@ import { useMemo, useState, useEffect } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import type { PredictionResponse, SummaryResponse } from '../api';
 import StockCard from './StockCard';
+import StockChart from './StockChart';
 import PredictionModal from './PredictionModal';
 import Analytics from './Analytics';
 import Watchlist from './Watchlist';
@@ -24,11 +25,13 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
   const [stocks, setStocks] = useState<StockData[]>([]);
   const [selectedPrediction, setSelectedPrediction] = useState<{
     ticker: string;
+    summary: SummaryResponse;
     prediction: PredictionResponse;
   } | null>(null);
   const [isLoadingAll, setIsLoadingAll] = useState(true);
   const [activeTab, setActiveTab] = useState<'dashboard' | 'analytics' | 'watchlist'>('dashboard');
   const [searchTicker, setSearchTicker] = useState('');
+  const [selectedTicker, setSelectedTicker] = useState(DEFAULT_TICKERS[0]);
 
   // Load all stocks data on mount
   useEffect(() => {
@@ -61,8 +64,8 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
     setIsLoadingAll(false);
   };
 
-  const handleAIClick = (ticker: string, prediction: PredictionResponse) => {
-    setSelectedPrediction({ ticker, prediction });
+  const handleAIClick = (ticker: string, summary: SummaryResponse, prediction: PredictionResponse) => {
+    setSelectedPrediction({ ticker, summary, prediction });
   };
 
   const visibleStocks = useMemo(() => {
@@ -75,8 +78,16 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
     const found = stocks.find((s) => s.ticker === searchTicker.trim().toUpperCase());
     if (!found) {
       alert('Ticker not found in static dataset.');
+      return;
     }
+    setSelectedTicker(searchTicker.trim().toUpperCase());
   };
+
+  const selectedStock = useMemo(() => {
+    const fromVisible = visibleStocks.find((s) => s.ticker === selectedTicker && s.summary && s.prediction);
+    if (fromVisible) return fromVisible;
+    return stocks.find((s) => s.summary && s.prediction) ?? null;
+  }, [visibleStocks, selectedTicker, stocks]);
 
   return (
     <div className="dashboard-wrapper">
@@ -163,28 +174,45 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
               <p>Loading stock data...</p>
             </div>
           ) : (
-            <div className="stocks-grid">
-              {visibleStocks.map((stock) => (
-                <div key={stock.ticker} className="stock-grid-item">
-                  {stock.loading ? (
-                    <div className="loading-card">
-                      <div className="spinner-small"></div>
-                      <p>Loading {stock.ticker}...</p>
+            <>
+              {selectedStock?.summary && selectedStock?.prediction && (
+                <section className="featured-chart-panel">
+                  <div className="featured-chart-header">
+                    <h2>{selectedStock.ticker} Advanced Chart</h2>
+                    <div className="featured-chip-row">
+                      <span className="signal-badge">{selectedStock.summary.signal}</span>
+                      <span className="featured-price">${selectedStock.summary.lastClose.toFixed(2)}</span>
                     </div>
-                  ) : stock.error ? (
-                    <div className="error-card">
-                      <p>❌ {stock.error}</p>
-                    </div>
-                  ) : stock.summary && stock.prediction ? (
-                    <StockCard
-                      summary={stock.summary}
-                      prediction={stock.prediction}
-                      onAIClick={() => handleAIClick(stock.ticker, stock.prediction!)}
-                    />
-                  ) : null}
-                </div>
-              ))}
-            </div>
+                  </div>
+                  <StockChart data={selectedStock.summary.priceHistory} ticker={selectedStock.ticker} variant="full" />
+                </section>
+              )}
+
+              <div className="stocks-grid">
+                {visibleStocks.map((stock) => (
+                  <div key={stock.ticker} className="stock-grid-item">
+                    {stock.loading ? (
+                      <div className="loading-card">
+                        <div className="spinner-small"></div>
+                        <p>Loading {stock.ticker}...</p>
+                      </div>
+                    ) : stock.error ? (
+                      <div className="error-card">
+                        <p>❌ {stock.error}</p>
+                      </div>
+                    ) : stock.summary && stock.prediction ? (
+                      <StockCard
+                        summary={stock.summary}
+                        prediction={stock.prediction}
+                        isSelected={stock.ticker === selectedTicker}
+                        onSelect={() => setSelectedTicker(stock.ticker)}
+                        onAIClick={() => handleAIClick(stock.ticker, stock.summary!, stock.prediction!)}
+                      />
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </>
           )}
         </main>
       )}
@@ -205,6 +233,7 @@ const Dashboard = ({ onLogout }: DashboardProps) => {
       {selectedPrediction && (
         <PredictionModal
           ticker={selectedPrediction.ticker}
+          summary={selectedPrediction.summary}
           prediction={selectedPrediction.prediction}
           onClose={() => setSelectedPrediction(null)}
         />
